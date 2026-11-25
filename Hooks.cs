@@ -159,20 +159,6 @@ namespace DamageTracker
         [HarmonyPatch(typeof(WeaponHandler), "Init")]
         private static class WeaponInit { private static void Postfix(WeaponHandler __instance) => Tracker.Weapon(__instance); }
 
-        [HarmonyPatch(typeof(WeaponHandler), "TrackDamage")]
-        private static class WeaponDamage
-        {
-            // __args instead of a typed parameter: the damage argument is read as a number whatever width the bindings give it.
-            private static void Postfix(WeaponHandler __instance, object[] __args)
-            {
-                long t = Perf.T();
-                double dmg = 0;
-                try { if (__args != null && __args.Length > 0 && __args[0] != null) dmg = Convert.ToDouble(__args[0]); } catch (Exception) { }
-                Tracker.WeaponDamage(__instance, dmg);
-                Perf.Add(Sec.Weapon, t);
-            }
-        }
-
         [HarmonyPatch(typeof(WeaponHandler), "OnDestroy")]
         private static class WeaponDestroy { private static void Prefix(WeaponHandler __instance) => Tracker.WeaponGone(__instance); }
 
@@ -195,7 +181,24 @@ namespace DamageTracker
             private static void Finalizer() => Tracker.SpreadLeave();
         }
 
-        // An enemy starts to freeze. Read before the method runs, so an enemy that is already frozen is not counted again.
+        // An enemy starts to freeze. DoFreeze alone never fired in a full run (the game probably compiled it into its
+        // caller), so three entry points watch for the same event and a short per-enemy window stops double counting.
+        private static readonly Dictionary<IntPtr, float> frozenAt = new();
+
+        private static void FreezeSeen(StatusEffectHandler h, string path)
+        {
+            try
+            {
+                float now = UnityEngine.Time.unscaledTime;
+                if (frozenAt.Count > 4000) frozenAt.Clear();
+                if (frozenAt.TryGetValue(h.Pointer, out float last) && now - last < 1.5f) return;
+                frozenAt[h.Pointer] = now;
+                Tracker.LogOnce("freeze:" + path, "Freeze seen through " + path);
+                Tracker.FreezeStarted(false);
+            }
+            catch (Exception) { }
+        }
+
         [HarmonyPatch]
         private static class Freeze
         {
@@ -204,7 +207,38 @@ namespace DamageTracker
             {
                 bool already = false;
                 try { already = __instance.IsFrozen; } catch (Exception) { }
-                Tracker.FreezeStarted(already);
+                if (!already) FreezeSeen(__instance, "DoFreeze");
+            }
+        }
+
+        [HarmonyPatch]
+        private static class FreezeAttempt
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "AttemptFreeze");
+            private static void Prefix(StatusEffectHandler __instance, out bool __state)
+            {
+                __state = false;
+                try { __state = __instance.IsFrozen; } catch (Exception) { }
+            }
+            private static void Postfix(StatusEffectHandler __instance, bool __state)
+            {
+                try { if (!__state && __instance.IsFrozen) FreezeSeen(__instance, "AttemptFreeze"); } catch (Exception) { }
+            }
+        }
+
+        [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
+        private static class FreezeApply
+        {
+            private static void Prefix(StatusEffectHandler __instance, EStatusEffect __0, out bool __state)
+            {
+                __state = true;
+                if (__0 != EStatusEffect.FROZEN) return;
+                try { __state = __instance.IsFrozen; } catch (Exception) { }
+            }
+            private static void Postfix(StatusEffectHandler __instance, EStatusEffect __0, bool __state)
+            {
+                if (__0 != EStatusEffect.FROZEN || __state) return;
+                try { if (__instance.IsFrozen) FreezeSeen(__instance, "Apply(FROZEN)"); } catch (Exception) { }
             }
         }
 

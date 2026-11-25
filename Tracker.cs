@@ -423,17 +423,6 @@ namespace DamageTracker
             else if (Ctx != null) Ctx.Frozen++;
         }
 
-        // Damage a weapon dealt, split by the damage type it had at that moment. An overclock can change the type
-        // mid run, so the split is kept per hit and not read from the final type.
-        public static void WeaponDamage(WeaponHandler h, double dmg)
-        {
-            var s = Weapon(h);
-            if (s == null || dmg <= 0) return;
-            int t;
-            try { t = Names.Dmg(h.DamageType); } catch (Exception) { return; }
-            s.Dmg[t] += dmg;
-        }
-
         // Some weapons are two handlers: one carries the damage and the other does the crit rolls. The second shows
         // up with rolls and no damage, created at the same moment as the first. Its rolls are moved onto the first
         // and it then has nothing to show, so the review leaves it out.
@@ -534,6 +523,15 @@ namespace DamageTracker
                             }
                         }
                         catch (Exception) { }
+                    }
+                    // Typed split: what the weapon dealt since the last refresh goes to the type it has now. A weapon that
+                    // swaps type (carrier drone) ends up as a mix, a fixed one stays one color. The game's TrackDamage was
+                    // tried for this and only fired for explosion weapons, so most weapons read as untyped.
+                    if (s.Type >= 0 && s.Type < 6)
+                    {
+                        double delta = t - s.TypedTotal;
+                        if (delta > 0) s.Dmg[s.Type] += delta;
+                        s.TypedTotal = t;
                     }
                     s.Total = t;
                     s.Dps = d;

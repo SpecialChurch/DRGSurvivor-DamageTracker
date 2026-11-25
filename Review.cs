@@ -654,7 +654,9 @@ namespace DamageTracker
             // is skipped when it would sit on top of one already placed.
             var stripRect = new Rect(plot.x, c.y + 2, plot.width, strip - 22);
             float labelH = st.ColL.fontSize + 5;
-            int maxChars = Mathf.Max(6, (int)((stripRect.height - 8) / (st.ColL.fontSize * 0.52f)));
+            float labelLen = stripRect.height - 12f;
+            int maxChars = Mathf.Max(6, (int)(labelLen / (st.ColL.fontSize * 0.60f)));
+            float bandTop = plot.y - 25f; // stage tags live between the label strip and the plot, so lines skip that band
             bool onMarker = false;
             Tip evTip = null;
             foreach (var m in Marks)
@@ -666,7 +668,8 @@ namespace DamageTracker
                 float alpha = m.Prio >= 3 ? 0.55f : m.Prio == 2 ? 0.34f : m.Prio == 1 ? 0.24f : 0.13f;
                 if (focusSrc != null) alpha = match ? 0.95f : alpha * 0.3f;
                 float lw = match ? 2f : m.Prio >= 3 ? 1.5f : 1f;
-                Gfx.Fill(new Rect(xx - lw * 0.5f, stripRect.yMax, lw, plot.yMax - stripRect.yMax), A(m.Col, alpha));
+                Gfx.Fill(new Rect(xx - lw * 0.5f, stripRect.yMax, lw, Mathf.Max(1f, bandTop - stripRect.yMax)), A(m.Col, alpha));
+                Gfx.Fill(new Rect(xx - lw * 0.5f, plot.y, lw, plot.yMax - plot.y), A(m.Col, alpha));
                 Gfx.Fill(new Rect(xx - 2.5f, stripRect.yMax - 2.5f, 5, 5), A(m.Col, Mathf.Min(1f, alpha + 0.4f)));
 
                 if (Mathf.Abs(mouse.x - xx) < 5f && mouse.y > stripRect.y && mouse.y < plot.y + 8)
@@ -698,10 +701,11 @@ namespace DamageTracker
                     placedX.Add(xx);
                     string text = m.Label.Length > maxChars ? m.Label.Substring(0, maxChars - 2) + ".." : m.Label;
                     var saved = GUI.matrix;
-                    GUIUtility.RotateAroundPivot(-90f, new Vector2(xx, stripRect.yMax - 6));
+                    float py = stripRect.yMax - 8f;
+                    GUIUtility.RotateAroundPivot(-90f, new Vector2(xx, py));
                     var old = GUI.color;
                     GUI.color = new Color(1f, 1f, 1f, focusSrc != null && !match ? 0.3f : 1f);
-                    GUI.Label(new Rect(xx - labelH * 0.5f, stripRect.yMax - 6 - labelH * 0.5f, stripRect.height - 4, labelH), text, match || m.Prio >= 3 ? st.Body : st.ColL);
+                    GUI.Label(new Rect(xx, py - labelH * 0.5f, labelLen, labelH), text, st.ColL);
                     GUI.color = old;
                     GUI.matrix = saved;
                 }

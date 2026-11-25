@@ -20,6 +20,7 @@ namespace DamageTracker
         public float First;
         public long Hits, Crits, Supers;
         public double[] Status = new double[7]; // our per type split of this weapon's applications
+        public double TypedTotal;               // weapon total already added to Dmg, see Tracker.Refresh
         public double[] Dmg = new double[6];    // damage split by damage type, for the colored bars
         public double Frozen;                   // enemies this source froze
         public double Stacks, StackRate;        // the game's exact totals for this weapon
