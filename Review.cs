@@ -32,7 +32,7 @@ namespace DamageTracker
             public void Add(string label, string value, Color swatch) => Rows.Add(new TipRow { Label = label, Value = value, Swatch = swatch, HasSwatch = true });
         }
 
-        private static readonly string[] Metrics = { "TOTAL DAMAGE", "DPS (10 SECOND WINDOW)", "STATUS APPLIED" };
+        private static readonly string[] Metrics = { "Total Damage", "DPS (10 Second Window)", "Status Applied" };
         private static readonly TextStyles Styles = new();
         private static readonly bool[] Hidden = new bool[64];
         private static readonly List<Stage> Stages = new();
@@ -155,7 +155,7 @@ namespace DamageTracker
                 case KeyCode.Home: v0 = v1 = 0; return true;
             }
             int n = (int)e.keyCode - (int)KeyCode.Alpha1;
-            if (n >= 0 && n < 9 && n < order.Length) { Hidden[order[n]] = !Hidden[order[n]]; return true; }
+            if (n >= 0 && n < 9 && n < order.Length && order[n] < Hidden.Length) { Hidden[order[n]] = !Hidden[order[n]]; return true; }
             return false;
         }
 
@@ -195,16 +195,16 @@ namespace DamageTracker
         private static void BuildLineColors(Run run)
         {
             lineCols = new Color[run.Sources.Count];
-            var idx = new List<int>();
-            for (int i = 0; i < lineCols.Length; i++) idx.Add(i);
-            idx.Sort((a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
+            var byTotal = new List<int>();
+            for (int i = 0; i < lineCols.Length; i++) byTotal.Add(i);
+            byTotal.Sort((a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
             var seen = new Dictionary<int, int>();
-            foreach (int i in idx)
+            foreach (int i in byTotal)
             {
                 var c = run.Sources[i].Color;
-                int key = (Mathf.RoundToInt(c.r * 255) << 16) | (Mathf.RoundToInt(c.g * 255) << 8) | Mathf.RoundToInt(c.b * 255);
-                seen.TryGetValue(key, out int n);
-                seen[key] = n + 1;
+                int rgb = (Mathf.RoundToInt(c.r * 255) << 16) | (Mathf.RoundToInt(c.g * 255) << 8) | Mathf.RoundToInt(c.b * 255);
+                seen.TryGetValue(rgb, out int n);
+                seen[rgb] = n + 1;
                 Color v;
                 switch (n)
                 {
@@ -371,10 +371,10 @@ namespace DamageTracker
             var dark = new Color(0.05f, 0.05f, 0.04f);
             Gfx.Stripes(new Rect(m, by, W * 0.22f, bh), Amber, dark);
             Gfx.Stripes(new Rect(W - m - W * 0.22f, by, W * 0.22f, bh), Amber, dark);
-            st.Draw(new Rect(W * 0.25f, by, W * 0.5f, bh), "RUN REVIEW", st.Big, st.BigD);
+            st.Draw(new Rect(W * 0.25f, by, W * 0.5f, bh), "Run Review", st.Big, st.BigD);
             float y = by + bh + 8, ch = Settings.HeaderSize.Value + 10;
 
-            if (Button(new Rect(W - m - 110, y, 110, ch), "CLOSE", false)) open = false;
+            if (Button(new Rect(W - m - 110, y, 110, ch), "Close", false)) open = false;
             if (runs.Count == 0)
             {
                 st.Draw(new Rect(m, y + ch + 20, W - 2 * m, 30), "No saved runs yet. Finish a run and it will appear here.", st.Body, st.BodyD);
@@ -387,7 +387,7 @@ namespace DamageTracker
             float x = m;
             if (Button(new Rect(x, y, 44, ch), "<", false)) { idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; }
             x += 48;
-            GUI.Label(new Rect(x, y, 120, ch), "RUN " + (idx + 1) + " OF " + runs.Count, st.Cen);
+            GUI.Label(new Rect(x, y, 120, ch), "Run " + (idx + 1) + " of " + runs.Count, st.Cen);
             x += 124;
             if (Button(new Rect(x, y, 44, ch), ">", false)) { idx = Mathf.Max(idx - 1, 0); shown = null; }
             x += 70;
@@ -397,7 +397,7 @@ namespace DamageTracker
                 if (Button(new Rect(x, y, bw, ch), Metrics[i], metric == i)) metric = i;
                 x += bw + 4f;
             }
-            if (Button(new Rect(x + 16, y, 130, ch), "RESET ZOOM", false)) v0 = v1 = 0;
+            if (Button(new Rect(x + 16, y, 130, ch), "Reset Zoom", false)) v0 = v1 = 0;
 
             double dps = run.Duration > 0 ? run.Total / run.Duration : 0;
             st.Draw(new Rect(m, y + ch + 4, W - 2 * m, ch), run.Start.ToString("yyyy-MM-dd HH:mm") + "   " + Fmt.Time(run.Duration) + "   " + Fmt.Num(run.Total) +
@@ -428,12 +428,12 @@ namespace DamageTracker
                 { "Click", "inspect a source" }, { "Box", "hide its line" }, { "Hover", "highlight" }, { "Wheel", "zoom graph" },
                 { "Click graph", "pin a moment" }, { "< >", "change run" }, { "Up Down", "change graph" }, { Settings.ReviewKey.Value, "close" }
             };
-            float cw = st.ColL.fontSize * 0.55f;
+            float cw = st.ColL.fontSize * 0.55f, end = x + w;
             for (int i = 0; i < h.GetLength(0); i++)
             {
                 string k = h[i, 0], d = h[i, 1];
                 float kw = k.Length * cw + 12, dw = d.Length * cw + 10;
-                if (x + kw + dw > x + w + 400) break;
+                if (x + kw + dw > end) break; // hints that would run off the screen are left out
                 var cap = new Rect(x, y + 2, kw, 20);
                 Gfx.Fill(cap, new Color(0.12f, 0.12f, 0.13f));
                 Gfx.Rim(cap, A(Amber, 0.5f), 1f);
@@ -446,14 +446,14 @@ namespace DamageTracker
         private static void DrawSources(Run run, Rect panel)
         {
             var st = Styles;
-            var c = Panel(panel, "SOURCES");
+            var c = Panel(panel, "Sources");
             float chh = 22, rh = Mathf.Max(26, Settings.BodySize.Value + 10);
             float right = c.xMax - 6;
             float cShare = 54, cDps = 84, cTotal = 96;
-            GUI.Label(new Rect(right - cShare, c.y, cShare, chh), "SHARE", st.ColR);
+            GUI.Label(new Rect(right - cShare, c.y, cShare, chh), "Share", st.ColR);
             GUI.Label(new Rect(right - cShare - cDps, c.y, cDps, chh), "DPS", st.ColR);
-            GUI.Label(new Rect(right - cShare - cDps - cTotal, c.y, cTotal, chh), "TOTAL", st.ColR);
-            GUI.Label(new Rect(c.x + 30, c.y, 100, chh), "SOURCE", st.ColL);
+            GUI.Label(new Rect(right - cShare - cDps - cTotal, c.y, cTotal, chh), "Total", st.ColR);
+            GUI.Label(new Rect(c.x + 30, c.y, 100, chh), "Source", st.ColL);
             Gfx.Fill(new Rect(c.x + 4, c.y + chh - 1, c.width - 8, 1), A(Amber, 0.4f));
 
             float y = c.y + chh + 2;
@@ -720,7 +720,7 @@ namespace DamageTracker
                 var label = new Rect(xa + 3, plot.y - 22, 84, 19);
                 Gfx.Fill(label, new Color(0.03f, 0.05f, 0.06f, 0.92f));
                 Gfx.Rim(label, A(Amber, k == hoverStage ? 0.9f : 0.35f), 1f);
-                GUI.Label(label, "DEPTH " + (sg.Depth + 1), st.Cen);
+                GUI.Label(label, "Depth " + (sg.Depth + 1), st.Cen);
                 if (Clicked(label)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
             }
 
@@ -766,7 +766,7 @@ namespace DamageTracker
         private static Tip MomentTip(Run run, int i, int window, bool pinned)
         {
             var s = run.Samples[i];
-            var t = new Tip { Title = (pinned ? "PINNED  " : "") + Fmt.Time(s.T), Sub = "Depth " + (s.Depth + 1) + "   Threat " + s.Threat };
+            var t = new Tip { Title = (pinned ? "Pinned  " : "") + Fmt.Time(s.T), Sub = "Depth " + (s.Depth + 1) + "   Threat " + s.Threat };
             var vals = new List<KeyValuePair<double, int>>();
             int n = metric == 2 ? Names.StatusEnd - 1 : run.Sources.Count;
             for (int k = 0; k < n; k++)
@@ -784,11 +784,11 @@ namespace DamageTracker
         private static void DrawStages(Run run, Rect panel)
         {
             var st = Styles;
-            var c = Panel(panel, "STAGES");
+            var c = Panel(panel, "Stages");
             hoverStage = -1;
             float rh = Mathf.Max(24, Settings.BodySize.Value + 8), x = c.x + 8, w = c.width - 16;
             float[] col = { 0f, 0.16f, 0.40f, 0.62f, 0.82f };
-            string[] head = { "STAGE", "TIME", "DAMAGE", "DPS", "THREAT" };
+            string[] head = { "Stage", "Time", "Damage", "DPS", "Threat" };
             for (int k = 0; k < head.Length; k++) GUI.Label(new Rect(x + w * col[k], c.y, w * 0.2f, 22), head[k], st.ColL);
             Gfx.Fill(new Rect(c.x + 4, c.y + 21, c.width - 8, 1), A(Amber, 0.4f));
             float y = c.y + 24;
@@ -814,7 +814,7 @@ namespace DamageTracker
         {
             var st = Styles;
             bool one = sel >= 0 && sel < run.Sources.Count;
-            var c = Panel(panel, one ? "DETAILS" : "RUN SUMMARY");
+            var c = Panel(panel, one ? "Details" : "Run Summary");
             float x = c.x + 10, y = c.y + 6, w = c.width - 20, lh = Settings.BodySize.Value + 6;
             float limit = c.yMax - lh;
             rowIndex = 0;
@@ -823,9 +823,9 @@ namespace DamageTracker
             if (!one)
             {
                 double avg = run.Duration > 0 ? run.Total / run.Duration : 0;
-                KpiCard(new Rect(x, y, cw, cardH), "TOTAL DAMAGE", Fmt.Num(run.Total), Names.DamageColor[2]);
-                KpiCard(new Rect(x + cw + 6, y, cw, cardH), "AVERAGE DPS", Fmt.Num(avg), Names.DamageColor[0]);
-                KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "DURATION", Fmt.Time(run.Duration), Names.DamageColor[1]);
+                KpiCard(new Rect(x, y, cw, cardH), "Total Damage", Fmt.Num(run.Total), Names.DamageColor[2]);
+                KpiCard(new Rect(x + cw + 6, y, cw, cardH), "Average DPS", Fmt.Num(avg), Names.DamageColor[0]);
+                KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "Duration", Fmt.Time(run.Duration), Names.DamageColor[1]);
                 y += cardH + 8;
                 if (run.Rolls > 0)
                 {
@@ -835,7 +835,7 @@ namespace DamageTracker
                 Row(ref y, x, w, lh, "Total damage (exact)", Fmt.Full(run.Total), limit);
                 bool any = false;
                 for (int k = 1; k < Names.StatusEnd; k++) if (run.StatusGlobal[k] > 0) any = true;
-                if (any && y < limit) { GUI.Label(new Rect(x, y + 4, w, lh), "STATUS APPLIED", st.ColL); y += lh + 2; }
+                if (any && y < limit) { GUI.Label(new Rect(x, y + 4, w, lh), "Status Applied", st.ColL); y += lh + 2; }
                 for (int k = 1; k < Names.StatusEnd; k++)
                     if (run.StatusGlobal[k] > 0) StatusBar(ref y, x, w, lh, k, run.StatusGlobal[k], run.StatusGlobal, limit);
                 if (run.Frozen > 0)
@@ -862,9 +862,9 @@ namespace DamageTracker
             GUI.Label(new Rect(x, y, w, lh - 2), KindName(s) + (s.Type >= 0 ? "  -  " + Names.Damage[s.Type] + " damage" : ""), st.ColL);
             y += lh;
 
-            KpiCard(new Rect(x, y, cw, cardH), "TOTAL", Fmt.Num(s.Total), s.Color);
-            KpiCard(new Rect(x + cw + 6, y, cw, cardH), "SHARE", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0), s.Color);
-            KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "AVERAGE DPS", Fmt.Num(s.Dps), s.Color);
+            KpiCard(new Rect(x, y, cw, cardH), "Total", Fmt.Num(s.Total), s.Color);
+            KpiCard(new Rect(x + cw + 6, y, cw, cardH), "Share", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0), s.Color);
+            KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "Average DPS", Fmt.Num(s.Dps), s.Color);
             y += cardH + 8;
 
             var smp = run.Samples;
@@ -895,7 +895,7 @@ namespace DamageTracker
             for (int k = 0; k < 6; k++) { mix += s.Dmg[k]; if (s.Dmg[k] > 0) kinds++; }
             if (kinds >= 2 && y < limit)
             {
-                GUI.Label(new Rect(x, y + 4, w, lh), "DAMAGE BY TYPE", st.ColL);
+                GUI.Label(new Rect(x, y + 4, w, lh), "Damage by Type", st.ColL);
                 y += lh + 2;
                 for (int k = 0; k < 6; k++)
                     if (s.Dmg[k] / mix >= 0.01) TypeBar(ref y, x, w, lh, k, s.Dmg[k], mix, limit);

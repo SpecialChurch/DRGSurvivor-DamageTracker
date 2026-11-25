@@ -21,10 +21,15 @@
     <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
   </ItemGroup>
 
-  <!-- Copy the built DLL straight into the profile plugins folder. -->
+  <!-- Copy the built DLL straight into the profile plugins folder. If the zip was imported through r2modman, the DLL
+       goes into that folder instead, so the profile never ends up with two copies (BepInEx then skips one and warns). -->
+  <PropertyGroup>
+    <PluginDest>$(BepInExDir)\plugins\DamageTracker</PluginDest>
+    <PluginDest Condition="Exists('$(BepInExDir)\plugins\Unknown-DamageTracker')">$(BepInExDir)\plugins\Unknown-DamageTracker</PluginDest>
+  </PropertyGroup>
   <Target Name="CopyToProfile" AfterTargets="Build" Condition="'$(CopyToProfile)' != 'false'">
-    <MakeDir Directories="$(BepInExDir)\plugins\DamageTracker" />
-    <Copy SourceFiles="$(OutputPath)DamageTracker.dll" DestinationFolder="$(BepInExDir)\plugins\DamageTracker" />
+    <MakeDir Directories="$(PluginDest)" />
+    <Copy SourceFiles="$(OutputPath)DamageTracker.dll" DestinationFolder="$(PluginDest)" />
   </Target>
 
 </Project>

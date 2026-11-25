@@ -49,7 +49,6 @@ try {
 
     Copy-Item manifest.json, icon.png, README.md $pkg
     Copy-Item $dll $pkg
-    Copy-Item fonts (Join-Path $pkg "fonts") -Recurse
 
     $zip = Join-Path $PSScriptRoot "Turtle-12-DamageTracker-$ver.zip"
     Compress-Archive -Path "$pkg\*" -DestinationPath $zip -Force

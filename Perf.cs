@@ -15,7 +15,7 @@ using EGameState = GameController.EGameState;
 
 namespace DamageTracker
 {
-    internal enum Sec { Tick, Damage, Status, Roll, Weapon, Melee, ZoneTick, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, HudText, Count }
+    internal enum Sec { Tick, Damage, Status, Roll, Melee, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, HudText, Count }
 
     internal static class Perf
     {

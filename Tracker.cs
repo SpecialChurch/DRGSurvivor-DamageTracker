@@ -34,14 +34,18 @@ namespace DamageTracker
 
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
         public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
-        public static readonly int[] Hits = new int[18];
+        public static readonly int[] Hits = new int[Enum.GetValues(typeof(Hk)).Length];
         public static void Hit(Hk h) => Hits[(int)h]++;
-        private static readonly HashSet<string> Logged = new();
+        private static readonly HashSet<(string, string, string)> Logged = new();
         private static int zoneCredit, projCredit;
+
+        // True the first time a key is seen this session, with the debug log on. Hot paths call this before building
+        // their message, so nothing is concatenated on the calls after the first.
+        public static bool FirstTime(string a, string b = null, string c = null) => Settings.DebugLog.Value && Logged.Add((a, b, c));
 
         public static void LogOnce(string key, string text)
         {
-            if (Settings.DebugLog.Value && Logged.Add(key)) Plugin.L.LogInfo(text);
+            if (FirstTime(key)) Plugin.L.LogInfo(text);
         }
 
         private static readonly double[,] Cat = new double[10, 6];
@@ -56,10 +60,10 @@ namespace DamageTracker
         private static int slowLogged;
         private static readonly Dictionary<string, SourceRec> Weapons = new();
         private static readonly Dictionary<IntPtr, SourceRec> ByPtr = new();
-        private static readonly HashSet<IntPtr> Ignored = new();   // weapon handlers with no name, not a real weapon
+        private static readonly HashSet<IntPtr> Ignored = new();   // enemy weapons and handlers with no name
         private static readonly bool[] StatusSeen = new bool[14];
         private static SourceRec meleeSrc;
-        private static int depth = -1, calibLogged;
+        private static int depth = -1, rollsLogged;
         private static float nextSample, nextCalib;
 
         public static void OnState(EGameState s)
@@ -90,6 +94,7 @@ namespace DamageTracker
             Array.Clear(Haz, 0, Haz.Length);
             Array.Clear(Loose, 0, Loose.Length);
             SpreadDepth = 0;
+            bossPtr = IntPtr.Zero;
             untracked = null;
             CtxByName.Clear();
             ZoneOwner.Clear();
@@ -107,7 +112,7 @@ namespace DamageTracker
             nextSample = 0f;
             nextCalib = 30f;
             depth = -1;
-            calibLogged = 0;
+            rollsLogged = 0;
         }
 
         private static void Finish()
@@ -210,7 +215,7 @@ namespace DamageTracker
             {
                 ZoneOwner[z.Pointer] = Ctx;
                 Hooks.EnsureZoneTick();
-                LogOnce("zone:" + Ctx.Name, "Ground zone created inside artifact " + Ctx.Name + "; its ticks will be credited to it");
+                if (FirstTime("zone", Ctx.Name)) Plugin.L.LogInfo("Ground zone created inside artifact " + Ctx.Name + "; its ticks will be credited to it");
             }
         }
 
@@ -229,7 +234,7 @@ namespace DamageTracker
             if (Ctx != null && Ctx.Kind == Kind.Artifact)
             {
                 ProjOwner[p.Pointer] = Ctx;
-                LogOnce("proj:" + Ctx.Name, "Projectile fired inside artifact " + Ctx.Name + "; its hits will be credited to it");
+                if (FirstTime("proj", Ctx.Name)) Plugin.L.LogInfo("Projectile fired inside artifact " + Ctx.Name + "; its hits will be credited to it");
             }
         }
 
@@ -300,7 +305,7 @@ namespace DamageTracker
             if (Ignored.Count > 0 && Ignored.Contains(h.Pointer)) return null;
             try
             {
-                if (h.EnemyOwner != null) return null;
+                if (h.EnemyOwner != null) { Ignored.Add(h.Pointer); return null; }
                 // Everything Bosco shoots is one source, whatever weapon data his chip swapped in.
                 bool bosco = Boscoing || (h.Data != null && h.Data.IsBoscoSkill);
                 string name = bosco ? "Bosco" : (h.Data?.Title ?? "Weapon");
@@ -322,6 +327,7 @@ namespace DamageTracker
 
         public static void WeaponGone(WeaponHandler h)
         {
+            if (Ignored.Count > 0) Ignored.Remove(h.Pointer); // the address can be reused by a later handler
             if (!ByPtr.TryGetValue(h.Pointer, out var s)) return;
             try
             {
@@ -356,9 +362,9 @@ namespace DamageTracker
                 RollSuper = true;
                 r.Supers++;
             }
-            if (Settings.DebugLog.Value && chance > 1f && calibLogged < 6)
+            if (Settings.DebugLog.Value && chance > 1f && rollsLogged < 6)
             {
-                calibLogged++;
+                rollsLogged++;
                 Plugin.L.LogInfo("GetIsCrit sample chance=" + chance + " in=" + critDamage + " out=" + result + " super=" + RollSuper);
             }
         }
@@ -381,8 +387,9 @@ namespace DamageTracker
                 stacks = 1;
             }
             if (SpreadDepth > 0) { r.Spread[type] += stacks; return; }
-            SourceRec s;
-            if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s))
+            // Weapon() and not a plain lookup: a weapon whose first act is applying a status is registered here.
+            SourceRec s = StatusCtx != null ? Weapon(StatusCtx) : null;
+            if (s != null)
             {
                 r.StatusGlobal[type] += stacks;
                 s.Status[type] += stacks;
@@ -402,24 +409,24 @@ namespace DamageTracker
             {
                 r.StatusGlobal[type] += stacks;
                 Loose[type] += stacks;
-                if (Ctx != null) LogOnce("mismatch:" + Ctx.Name + type, "Status " + Names.Status[type] + " arrived inside " + Ctx.Name + " (" + (Ctx.Type >= 0 ? Names.Damage[Ctx.Type] : "any") + ") and was not credited to it");
+                if (Ctx != null && FirstTime("mismatch", Ctx.Name, Names.Status[type]))
+                    Plugin.L.LogInfo("Status " + Names.Status[type] + " arrived inside " + Ctx.Name + " (" + (Ctx.Type >= 0 ? Names.Damage[Ctx.Type] : "any") + ") and was not credited to it");
             }
         }
 
         public static void SpreadEnter() { Hit(Hk.Spread); SpreadDepth++; }
         public static void SpreadLeave() { if (SpreadDepth > 0) SpreadDepth--; }
 
-        // An enemy froze. Counted here and not from the apply call, because the apply call also fires for
-        // enemies that were already frozen, and cold build up freezes enemies without any apply call of its own.
-        public static void FreezeStarted(bool already)
+        // An enemy froze. The hooks only call this on the change from not frozen to frozen, since the apply call also
+        // fires for enemies that are already frozen, and cold build up freezes enemies without an apply call of its own.
+        public static void FreezeStarted()
         {
             var r = Run;
             if (r == null) return;
             Hit(Hk.Freeze);
-            if (already) return;
             r.Frozen++;
-            SourceRec s;
-            if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s)) s.Frozen++;
+            var s = StatusCtx != null ? Weapon(StatusCtx) : null;
+            if (s != null) s.Frozen++;
             else if (Ctx != null) Ctx.Frozen++;
         }
 
@@ -554,7 +561,9 @@ namespace DamageTracker
                 }
             }
 
-            double rest = CatSum[0] + CatSum[2] + CatSum[3] - weaponSum - ctxSum;
+            // Category 9 is damage the game reports with any other source. Context sources can claim it, so it belongs
+            // in the pool too, or claimed damage would be taken off "Other sources" twice.
+            double rest = CatSum[0] + CatSum[2] + CatSum[3] + CatSum[9] - weaponSum - ctxSum;
             if (rest > 1)
             {
                 if (untracked == null) untracked = Add("Other sources", Kind.Untracked, new Color(0.65f, 0.55f, 0.8f));
@@ -606,7 +615,7 @@ namespace DamageTracker
             // Damage by type according to the ledger, against what the per source split adds up to.
             for (int t = 0; t < 6; t++)
             {
-                double led = Cat[0, t] + Cat[2, t] + Cat[3, t], mine = 0;
+                double led = Cat[0, t] + Cat[2, t] + Cat[3, t] + Cat[9, t], mine = 0;
                 foreach (var s in r.Sources) if (s.Kind != Kind.Dot && s.Kind != Kind.Hazard) mine += s.Dmg[t];
                 if (led > 0 || mine > 0) sb.Append(" | typeCheck ").Append(Names.Damage[t]).Append(" ledger=").Append(Fmt.Num(led)).Append(" sources=").Append(Fmt.Num(mine));
             }

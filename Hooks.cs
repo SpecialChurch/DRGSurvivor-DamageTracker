@@ -63,17 +63,24 @@ namespace DamageTracker
                 if (Array.IndexOf(names, m.Name) >= 0) yield return m;
         }
 
-        // Enters a named artifact source. Always pairs with Tracker.Leave in a Finalizer.
-        private static void Enter(ASkillData data, int type, string fallback)
+        // An artifact's display name, read from the game once per artifact. Each artifact hook enters its source with
+        // Tracker.EnterArtifact and always pairs that with Tracker.Leave in a Finalizer. Some of these hooks run on every damage
+        // event or enemy death, and reading the title converts a game string each time.
+        private static readonly Dictionary<IntPtr, string> DataNames = new();
+
+        private static string NameOf(ASkillData data, string fallback)
         {
-            string name = fallback;
+            if (data == null) return fallback;
+            if (DataNames.TryGetValue(data.Pointer, out var name)) return name;
+            name = fallback;
             try
             {
-                if (data != null && !string.IsNullOrEmpty(data.Title)) name = data.Title;
-                if (data != null) Icons.Remember(name, data.Icon);
+                if (!string.IsNullOrEmpty(data.Title)) name = data.Title;
+                Icons.Remember(name, data.Icon);
             }
             catch (Exception) { }
-            Tracker.EnterArtifact(name, type);
+            DataNames[data.Pointer] = name;
+            return name;
         }
 
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
@@ -102,12 +109,13 @@ namespace DamageTracker
         }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
-        private static class BossSpawned { private static void Postfix() => Tracker.Event("boss", "Boss spawned"); }
-
-        [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
-        private static class BossSpawnedBy
+        private static class BossSpawned
         {
-            private static void Postfix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __0) { try { Tracker.BossSpawnedBy(__0); } catch (Exception) { } }
+            private static void Postfix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __0)
+            {
+                Tracker.Event("boss", "Boss spawned");
+                try { Tracker.BossSpawnedBy(__0); } catch (Exception) { }
+            }
         }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerEnemyDeath")]
@@ -165,10 +173,24 @@ namespace DamageTracker
         [HarmonyPatch(typeof(WeaponHandler), "TrackStatusEffects")]
         private static class WeaponStatus { private static void Postfix(WeaponHandler __instance) => Tracker.WeaponStatus(__instance); }
 
+        // Also one of the three places a freeze can start: the frozen state is read before and after, for that type only.
         [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
         private static class StatusApply
         {
-            private static void Postfix(EStatusEffect __0, int __1) { long t = Perf.T(); Tracker.StatusApplied(Names.Stat(__0), __1); Perf.Add(Sec.Status, t); }
+            private static void Prefix(StatusEffectHandler __instance, EStatusEffect __0, out bool __state)
+            {
+                __state = true;
+                if (__0 != EStatusEffect.FROZEN) return;
+                try { __state = __instance.IsFrozen; } catch (Exception) { }
+            }
+
+            private static void Postfix(StatusEffectHandler __instance, EStatusEffect __0, int __1, bool __state)
+            {
+                long t = Perf.T();
+                Tracker.StatusApplied(Names.Stat(__0), __1);
+                if (!__state) { try { if (__instance.IsFrozen) FreezeSeen(__instance, "Apply(FROZEN)"); } catch (Exception) { } }
+                Perf.Add(Sec.Status, t);
+            }
         }
 
         // Electrocute and corrode jump from an enemy to its neighbors. Those applications happen inside the apply
@@ -193,8 +215,8 @@ namespace DamageTracker
                 if (frozenAt.Count > 4000) frozenAt.Clear();
                 if (frozenAt.TryGetValue(h.Pointer, out float last) && now - last < 1.5f) return;
                 frozenAt[h.Pointer] = now;
-                Tracker.LogOnce("freeze:" + path, "Freeze seen through " + path);
-                Tracker.FreezeStarted(false);
+                if (Tracker.FirstTime("freeze", path)) Plugin.L.LogInfo("Freeze seen through " + path);
+                Tracker.FreezeStarted();
             }
             catch (Exception) { }
         }
@@ -223,22 +245,6 @@ namespace DamageTracker
             private static void Postfix(StatusEffectHandler __instance, bool __state)
             {
                 try { if (!__state && __instance.IsFrozen) FreezeSeen(__instance, "AttemptFreeze"); } catch (Exception) { }
-            }
-        }
-
-        [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
-        private static class FreezeApply
-        {
-            private static void Prefix(StatusEffectHandler __instance, EStatusEffect __0, out bool __state)
-            {
-                __state = true;
-                if (__0 != EStatusEffect.FROZEN) return;
-                try { __state = __instance.IsFrozen; } catch (Exception) { }
-            }
-            private static void Postfix(StatusEffectHandler __instance, EStatusEffect __0, bool __state)
-            {
-                if (__0 != EStatusEffect.FROZEN || __state) return;
-                try { if (__instance.IsFrozen) FreezeSeen(__instance, "Apply(FROZEN)"); } catch (Exception) { }
             }
         }
 
@@ -275,15 +281,6 @@ namespace DamageTracker
             private static void Postfix(WeaponHandler __instance, AOverclockData __0)
             {
                 try { Tracker.Event("overclock", __instance.Data.Title + " overclock: " + __0.name.Replace('_', ' ')); } catch (Exception) { }
-            }
-        }
-
-        [HarmonyPatch(typeof(WeaponHandler), "TrackUpgrade")]
-        private static class Upgrade
-        {
-            private static void Postfix(WeaponHandler __instance)
-            {
-                try { Tracker.Event("upgrade", "Upgrade: " + __instance.Data.Title); } catch (Exception) { }
             }
         }
 
@@ -325,7 +322,7 @@ namespace DamageTracker
             private static void Prefix(Player __instance)
             {
                 bool driver = Tracker.IsDriver(__instance);
-                Tracker.LogOnce("driver", "Driver class check: " + driver);
+                if (Tracker.FirstTime("driver")) Plugin.L.LogInfo("Driver class check: " + driver);
                 if (driver) { H(Tracker.Hk.Collision); Tracker.EnterMelee(); } else Tracker.Enter(Tracker.Ctx);
             }
 
@@ -344,8 +341,10 @@ namespace DamageTracker
                 try
                 {
                     var d = __instance.data;
-                    Tracker.LogOnce("belt:" + d.Title, "Shield belt data " + d.Title + ": baseDamage=" + d.BaseDamage + " radius=" + d.Radius + " cooldown=" + d.Cooldown + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
-                    Enter(d, Names.Dmg(d.DamageType), "Shield belt");
+                    string name = NameOf(d, "Shield belt");
+                    if (Tracker.FirstTime("belt", name))
+                        Plugin.L.LogInfo("Shield belt data " + name + ": baseDamage=" + d.BaseDamage + " radius=" + d.Radius + " cooldown=" + d.Cooldown + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
+                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
                 }
                 catch (Exception) { Tracker.Enter(Tracker.Ctx); }
             }
@@ -365,8 +364,10 @@ namespace DamageTracker
                 try
                 {
                     var d = __instance.data;
-                    Tracker.LogOnce("dodge:" + d.Title, "Dodge zone data " + d.Title + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
-                    Enter(d, Names.Dmg(d.DamageType), "Dodge zone");
+                    string name = NameOf(d, "Dodge zone");
+                    if (Tracker.FirstTime("dodge", name))
+                        Plugin.L.LogInfo("Dodge zone data " + name + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
+                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
                 }
                 catch (Exception) { Tracker.Enter(Tracker.Ctx); }
             }
@@ -387,8 +388,10 @@ namespace DamageTracker
                 try
                 {
                     var d = __instance.data;
-                    Tracker.LogOnce("dmgzone:" + d.Title, "Damage taken zone data " + d.Title + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " cooldown=" + d.Cooldown + " type=" + d.DamageType);
-                    Enter(d, Names.Dmg(d.DamageType), "Damage taken zone");
+                    string name = NameOf(d, "Damage taken zone");
+                    if (Tracker.FirstTime("dmgzone", name))
+                        Plugin.L.LogInfo("Damage taken zone data " + name + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " cooldown=" + d.Cooldown + " type=" + d.DamageType);
+                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
                 }
                 catch (Exception) { Tracker.Enter(Tracker.Ctx); }
             }
@@ -406,8 +409,9 @@ namespace DamageTracker
                 H(Tracker.Hk.StatusOnDamage);
                 try
                 {
-                    Tracker.LogOnce("statusondmg", "Status on damage artifact title: " + __instance.data.Title);
-                    Enter(__instance.data, -1, "Status on damage");
+                    string name = NameOf(__instance.data, "Status on damage");
+                    if (Tracker.FirstTime("statusondmg")) Plugin.L.LogInfo("Status on damage artifact title: " + name);
+                    Tracker.EnterArtifact(name, -1);
                 }
                 catch (Exception) { Tracker.Enter(Tracker.Ctx); }
             }
@@ -426,8 +430,9 @@ namespace DamageTracker
                 H(Tracker.Hk.Shrapnel);
                 try
                 {
-                    Tracker.LogOnce("shrapnel", "Shrapnel class artifact title: " + __instance.data.Title);
-                    Enter(__instance.data, 0, "Shrapnel");
+                    string name = NameOf(__instance.data, "Shrapnel");
+                    if (Tracker.FirstTime("shrapnel")) Plugin.L.LogInfo("Shrapnel class artifact title: " + name);
+                    Tracker.EnterArtifact(name, 0);
                 }
                 catch (Exception) { Tracker.EnterArtifact("Shrapnel", 0); }
             }
@@ -446,8 +451,10 @@ namespace DamageTracker
                 H(Tracker.Hk.Volley);
                 try
                 {
-                    Tracker.LogOnce("volley", "Volley class artifact title: " + __instance.data.Title + " damage=" + __instance.damage + " shotCount=" + __instance.shotCount + " critChance=" + __instance.critChance + " critDamage=" + __instance.critDamage);
-                    Enter(__instance.data, 0, "Volley");
+                    string name = NameOf(__instance.data, "Volley");
+                    if (Tracker.FirstTime("volley"))
+                        Plugin.L.LogInfo("Volley class artifact title: " + name + " damage=" + __instance.damage + " shotCount=" + __instance.shotCount + " critChance=" + __instance.critChance + " critDamage=" + __instance.critDamage);
+                    Tracker.EnterArtifact(name, 0);
                 }
                 catch (Exception) { Tracker.EnterArtifact("Volley", 0); }
             }

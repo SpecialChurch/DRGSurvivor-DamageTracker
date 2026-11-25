@@ -9,8 +9,10 @@ namespace DamageTracker
 {
     internal static class Settings
     {
+        // Section names are part of the config file, so they keep their numbers. Renaming one would reset everything
+        // in it to defaults for people who already changed something. (5 was the font section, removed in 0.4.0.)
         private const string General = "1 General", Layout = "2 Layout", Columns = "3 Columns",
-            Text = "4 Text", FontsSection = "5 Fonts", Status = "6 Status", History = "7 History";
+            Text = "4 Text", Status = "6 Status", History = "7 History";
 
         public static ConfigEntry<bool> Enabled, HideWhenPaused, DebugLog;
         public static ConfigEntry<string> ReviewKey;
@@ -23,8 +25,6 @@ namespace DamageTracker
 
         public static ConfigEntry<int> BodySize, NumberSize, HeaderSize, EffectThickness;
         public static ConfigEntry<string> TextEffect, BodyColor, NumberColor, HeaderColor;
-
-        public static ConfigEntry<string> BodyFont, NumberFont, HeaderFont;
 
         public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
@@ -59,7 +59,7 @@ namespace DamageTracker
             ShowDps = Add(c, Columns, "ShowDps", true, "Show DPS per source.");
             ShowPercent = Add(c, Columns, "ShowPercent", true, "Show share of total damage per source.");
             ShowCrit = Add(c, Columns, "ShowCrit", true, "Show crit and super crit rate per source where known.");
-            ShowSummary = Add(c, Columns, "ShowSummary", true, "Show the summary line with total, DPS and crit rates.");
+            ShowSummary = Add(c, Columns, "ShowSummary", true, "Show the crit and super crit rate line under the header.");
 
             BodySize = Add(c, Text, "BodySize", 16, "Size of names.", new AcceptableValueRange<int>(8, 40));
             NumberSize = Add(c, Text, "NumberSize", 16, "Size of numbers and subheadings.", new AcceptableValueRange<int>(8, 40));
@@ -69,10 +69,6 @@ namespace DamageTracker
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Hex color of names.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Hex color of numbers.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Hex color of headers.");
-
-            BodyFont = Add(c, FontsSection, "Body", "BarlowCondensed-Regular", "Font for names: the file name of a .ttf or .otf in the plugins folder, without the extension. Blank uses the Unity default.");
-            NumberFont = Add(c, FontsSection, "Numbers", "JetBrainsMono-Medium", "Font for numbers and subheadings.");
-            HeaderFont = Add(c, FontsSection, "Headers", "BarlowCondensed-SemiBold", "Font for headers.");
 
             ShowStatus = Add(c, Status, "ShowStatus", true, "Show the status effect application panel under the damage panel.");
             ShowStatusRate = Add(c, Status, "ShowRate", true, "Show applications per second (APS) per weapon.");

@@ -15,11 +15,11 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Calculations all match how the game calculates existing damage tracking, so DPS and Damage Total values in-game and on the mod should always match.
 - Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
 - Actual effective rate for crits and super crits are counted per weapon.
-- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. Status bars are split by status the same way.
+- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which. Status bars are split by status the same way.
 - Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
 - A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies.
 
-### How non-Native Damage Tracking is Sourced
+### How Non-Native Damage Tracking Is Sourced
 - **Bosco:** everything Bosco does goes to one "Bosco" source.
 - **Default Melee:** covers all _default_ melee damage, so the pickaxe hits, punches, and Demolisher's Rockdozer.
 - **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
@@ -35,7 +35,7 @@ Opens automatically at the end of a run to display a timeline of the run's damag
 - Threat level per depth is tracked and shown on the timeline.
 Each run is saved as a small JSON file in the game's persistent data folder, under `DamageTracker/runs` (on Windows, inside `AppData\LocalLow` in the game's own folder). Old runs are pruned to the number set in History settings. Nothing is exported or uploaded.
 
-## How to Import this as a Local Mod with r2modman
+## How to Import This as a Local Mod With r2modman
 1. Open r2modman and select Deep Rock Galactic Survivor.
 2. Make sure BepInEx is installed in the profile. The "BepInEx pack" mod does this.
 3. Run the game once with the profile so BepInEx generates its interop files. You can quit right after the main menu.
@@ -70,10 +70,10 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 Grab `ErrorLog.log` too if the game crashed.
 
 ## Settings
-Grouped into General, Layout, Columns, Text, Fonts, Status and History. They show up in ModMenu, or in the mod's file in the profile's `BepInEx\config` folder. The review key defaults to F8 and works from the menu or the end screen.
+Grouped into General, Layout, Columns, Text, Status and History. They show up in ModMenu, or in the mod's file in the profile's `BepInEx\config` folder. The review key defaults to F8 and works from the menu or the end screen.
 
 ## Fonts
-Barlow Condensed and JetBrains Mono ship in the `fonts` folder (OFL licenses included), but this game's Unity build can't load font files at runtime, so the HUD currently falls back to the default font. Still looking for a way around it.
+The HUD uses Unity's default font. Custom fonts were tried up to 0.3.9, but this game's Unity build can't load font files at runtime, so that code and the bundled fonts were removed in 0.4.0. The only real route left is an AssetBundle built in the Unity editor.
 
 ## Project Layout
 | File | What it does |
@@ -86,8 +86,8 @@ Barlow Condensed and JetBrains Mono ship in the `fonts` folder (OFL licenses inc
 | `Hud.cs` | In-run overlay |
 | `Review.cs` | Post-run review page |
 | `Icons.cs` | Icon copying and damage type icon lookup |
-| `Fonts.cs` | Font lookup and loading |
 | `History.cs` | Saving, loading and pruning run files |
+| `Perf.cs` | Timing and error counting for the debug log |
 | `package.ps1`, `package.bat` | Build and zip for r2modman |
 | `manifest.json`, `icon.png` | Thunderstore package info |
 
@@ -96,7 +96,8 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
 - Weapon totals and DPS come straight from the game's weapon tracking.
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
-- Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon comes from the weapon's own damage tracking and the type it had at the time; the debug log compares that against the game's per type totals (`typeCheck`).
+- Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon: whatever the weapon's total grew by since the last refresh (four times a second) goes to the type it has right then. The debug log compares that against the game's per type totals (`typeCheck`).
+- Enemies frozen are counted when an enemy goes from not frozen to frozen, watched in three places in the game's status code, with a short per-enemy window so one freeze isn't counted twice.
 - Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them.
 
 ## Debug Log
@@ -108,7 +109,7 @@ On by default for now. It writes a calibration line every 30 seconds of a run an
 - Damage type icons are matched by sprite name, so some may be missing.
 
 ## Contributing
-Branch and open a PR. Make sure `.\package.bat` builds clean first, and bump the version in `Plugin.cs`, `manifest.json` and `package.ps1` together. Nothing that allocates or logs per frame.
+Branch and open a PR. Make sure `.\package.bat` builds clean first, and bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ). Nothing that allocates or logs per frame.
 
 ## License
-Bundled fonts are under the SIL Open Font License. No license picked for the code yet.
+No license picked yet.

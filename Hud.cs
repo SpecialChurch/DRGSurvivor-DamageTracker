@@ -237,8 +237,8 @@ namespace DamageTracker
         {
             if (Body != null && Time.unscaledTime < checkAt) return false;
             checkAt = Time.unscaledTime + 0.5f;
-            var s = Fonts.Version + Settings.BodyFont.Value + Settings.NumberFont.Value + Settings.HeaderFont.Value + Settings.BodySize.Value + "," +
-                    Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value + Settings.NumberColor.Value + Settings.HeaderColor.Value;
+            var s = Settings.BodySize.Value + "," + Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value +
+                    Settings.NumberColor.Value + Settings.HeaderColor.Value + Settings.TextEffect.Value + Settings.EffectThickness.Value;
             if (s == key && Body != null) return false;
             key = s;
             return true;
@@ -251,32 +251,28 @@ namespace DamageTracker
             BodyC = Settings.Parse(Settings.BodyColor, Color.white);
             NumC = Settings.Parse(Settings.NumberColor, new Color(1f, 0.88f, 0.54f));
             HeadC = Settings.Parse(Settings.HeaderColor, new Color(1f, 0.69f, 0f));
-            var body = Fonts.Get(Settings.BodyFont.Value);
-            var num = Fonts.Get(Settings.NumberFont.Value);
-            var head = Fonts.Get(Settings.HeaderFont.Value);
             int small = Mathf.Max(8, Settings.NumberSize.Value * 4 / 5);
-            Body = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, BodyC);
-            BodyD = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, Color.black);
-            Num = Make(num, Settings.NumberSize.Value, TextAnchor.MiddleRight, NumC);
-            NumD = Make(num, Settings.NumberSize.Value, TextAnchor.MiddleRight, Color.black);
-            Head = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, HeadC);
-            HeadD = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, Color.black);
+            Body = Make(Settings.BodySize.Value, TextAnchor.MiddleLeft, BodyC);
+            BodyD = Make(Settings.BodySize.Value, TextAnchor.MiddleLeft, Color.black);
+            Num = Make(Settings.NumberSize.Value, TextAnchor.MiddleRight, NumC);
+            NumD = Make(Settings.NumberSize.Value, TextAnchor.MiddleRight, Color.black);
+            Head = Make(Settings.HeaderSize.Value, TextAnchor.MiddleLeft, HeadC);
+            HeadD = Make(Settings.HeaderSize.Value, TextAnchor.MiddleLeft, Color.black);
             var dark = new Color(0.10f, 0.07f, 0.02f);
-            HeadK = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, dark);
-            Cen = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, HeadC);
-            CenK = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, dark);
-            Big = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, BodyC);
-            BigD = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, Color.black);
-            ColL = Make(num, small, TextAnchor.MiddleLeft, HeadC);
-            ColLD = Make(num, small, TextAnchor.MiddleLeft, Color.black);
-            ColR = Make(num, small, TextAnchor.MiddleRight, HeadC);
-            ColRD = Make(num, small, TextAnchor.MiddleRight, Color.black);
+            HeadK = Make(Settings.HeaderSize.Value, TextAnchor.MiddleLeft, dark);
+            Cen = Make(Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, HeadC);
+            CenK = Make(Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, dark);
+            Big = Make(Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, BodyC);
+            BigD = Make(Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, Color.black);
+            ColL = Make(small, TextAnchor.MiddleLeft, HeadC);
+            ColLD = Make(small, TextAnchor.MiddleLeft, Color.black);
+            ColR = Make(small, TextAnchor.MiddleRight, HeadC);
+            ColRD = Make(small, TextAnchor.MiddleRight, Color.black);
         }
 
-        private static GUIStyle Make(Font f, int size, TextAnchor a, Color c)
+        private static GUIStyle Make(int size, TextAnchor a, Color c)
         {
             var s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = false, clipping = TextClipping.Clip };
-            if (f != null) s.font = f;
             s.normal.textColor = c;
             return s;
         }
@@ -348,7 +344,7 @@ namespace DamageTracker
         private static readonly List<SourceRec> Sorted = new(), StatList = new();
         private static readonly TextStyles Styles = new();
         private static int nRows, nStat;
-        private static string title = "", sub = "", statLine = "";
+        private static string sub = "", statLine = "";
         private static float nextBuild;
 
         public static void OnGUI()
@@ -368,7 +364,7 @@ namespace DamageTracker
             Perf.Add(Sec.HudDraw, t);
         }
 
-        // Builds the text styles ahead of the first run, so fonts are looked up in the menu and not at run start.
+        // Builds the text styles ahead of the first run, in the menu and not at run start.
         public static void Warm() { if (Styles.Dirty()) Styles.Build(); }
 
         private static void Rebuild()
@@ -407,7 +403,6 @@ namespace DamageTracker
                 };
             }
             float clock = Mathf.Max(1f, Tracker.Clock);
-            title = "DAMAGE";
             sub = Fmt.Num(total) + " total   " + Fmt.Num(total / clock) + " dps";
             statLine = run.Rolls > 0
                 ? "Crit " + Fmt.Pct(run.Crits * 100.0 / run.Rolls) + " (base chance " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ")   Super " + Fmt.Pct(run.Supers * 100.0 / run.Rolls)
@@ -461,7 +456,7 @@ namespace DamageTracker
             if (nStat > 0) h += hh + (head ? ch : 0) + nStat * (bh + gap) + 4;
             Gfx.Fill(new Rect(x - 4, y - 2, w + 8, h + 4), new Color(0f, 0f, 0f, Settings.BackgroundOpacity.Value));
 
-            st.Draw(new Rect(x + 4, y, w * 0.4f, hh), title, st.Head, st.HeadD);
+            st.Draw(new Rect(x + 4, y, w * 0.4f, hh), "Damage", st.Head, st.HeadD);
             st.Draw(new Rect(x + w * 0.3f, y, w * 0.7f - 4, hh), sub, st.Num, st.NumD);
             y += hh;
             if (Settings.ShowSummary.Value)
@@ -476,11 +471,11 @@ namespace DamageTracker
             if (head)
             {
                 float right = x + w - 4;
-                if (cCrit > 0) { st.Draw(new Rect(right - cCrit, y, cCrit, ch), "CRIT", st.ColR, st.ColRD); right -= cCrit; }
-                if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, ch), "SHARE", st.ColR, st.ColRD); right -= cPct; }
-                if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, ch), "TOTAL", st.ColR, st.ColRD); right -= cTotal; }
+                if (cCrit > 0) { st.Draw(new Rect(right - cCrit, y, cCrit, ch), "Crit", st.ColR, st.ColRD); right -= cCrit; }
+                if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, ch), "Share", st.ColR, st.ColRD); right -= cPct; }
+                if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, ch), "Total", st.ColR, st.ColRD); right -= cTotal; }
                 if (cDps > 0) { st.Draw(new Rect(right - cDps, y, cDps, ch), "DPS", st.ColR, st.ColRD); right -= cDps; }
-                st.Draw(new Rect(x + 6, y, right - x - 8, ch), "SOURCE", st.ColL, st.ColLD);
+                st.Draw(new Rect(x + 6, y, right - x - 8, ch), "Source", st.ColL, st.ColLD);
                 y += ch;
             }
             for (int i = 0; i < nRows; i++)
@@ -506,14 +501,14 @@ namespace DamageTracker
             if (nStat > 0)
             {
                 y += 4;
-                st.Draw(new Rect(x + 4, y, w * 0.5f, hh), "STATUS", st.Head, st.HeadD);
+                st.Draw(new Rect(x + 4, y, w * 0.5f, hh), "Status", st.Head, st.HeadD);
                 y += hh;
                 if (head)
                 {
                     float rr = x + w - 4;
-                    if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, ch), "TOTAL", st.ColR, st.ColRD); rr -= sTotal; }
+                    if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, ch), "Total", st.ColR, st.ColRD); rr -= sTotal; }
                     if (sRate > 0) { st.Draw(new Rect(rr - sRate, y, sRate, ch), "APS", st.ColR, st.ColRD); rr -= sRate; }
-                    st.Draw(new Rect(x + 6, y, rr - x - 8, ch), "WEAPON", st.ColL, st.ColLD);
+                    st.Draw(new Rect(x + 6, y, rr - x - 8, ch), "Source", st.ColL, st.ColLD);
                     y += ch;
                 }
                 for (int i = 0; i < nStat; i++)
