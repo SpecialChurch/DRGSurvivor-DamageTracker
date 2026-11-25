@@ -29,7 +29,7 @@ namespace DamageTracker
         public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
 
-        public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons;
+        public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons, SmoothLines;
         public static ConfigEntry<int> KeepRuns, SampleSeconds;
 
         public static void Bind(ConfigFile c)
@@ -85,6 +85,7 @@ namespace DamageTracker
             KeepRuns = Add(c, History, "KeepRuns", 50, "Number of saved runs to keep.", new AcceptableValueRange<int>(5, 200));
             SampleSeconds = Add(c, History, "SampleSeconds", 2, "Seconds between timeline samples in saved runs.", new AcceptableValueRange<int>(1, 10));
             ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show icons next to source names in the run review.");
+            SmoothLines = Add(c, History, "SmoothLines", true, "Draw the review graph lines with the GPU line batch. Turn off if the lines look broken.");
         }
 
         public static Color Parse(ConfigEntry<string> entry, Color fallback) =>

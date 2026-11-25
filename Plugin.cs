@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.3.3";
+        public const string Version = "0.3.4";
 
         internal static BepInEx.Logging.ManualLogSource L;
 
@@ -52,18 +52,18 @@ namespace DamageTracker
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
             Icons.Pump();
-            // Fonts are looked up in the menu, so the first run does not pay for it.
-            if (!warmed && Tracker.State == EGameState.MENU && Time.unscaledTime > 3f)
-            {
-                warmed = true;
-                try { Hud.Warm(); } catch (Exception e) { Guard.Fail("Warm up", e); }
-            }
         }
 
         // A drawing error is logged a few times, the GUI state is put back, and that part sits out for two seconds.
         private void OnGUI()
         {
             float now = Time.unscaledTime;
+            // Styles are built in the menu, so the first run does not pay for it. GUI calls only work in here.
+            if (!warmed && Tracker.State == EGameState.MENU && now > 3f && Event.current.type == EventType.Repaint)
+            {
+                warmed = true;
+                try { Hud.Warm(); } catch (Exception e) { Guard.Fail("Warm up", e); }
+            }
             if (now >= hudOff)
             {
                 try { Hud.OnGUI(); }

@@ -15,14 +15,14 @@ namespace DamageTracker
     internal static class Hooks
     {
         private static Harmony harmony;
-        private static bool zoneTickOn;
+        private static bool zoneTickOn, enemyDeathOn;
 
         public static void Apply(string guid)
         {
             harmony = new Harmony(guid);
             foreach (var t in typeof(Hooks).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
             {
-                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick)) continue;
+                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick) || t == typeof(EnemyDeath)) continue;
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
             }
@@ -46,6 +46,15 @@ namespace DamageTracker
                 }
             }
             catch (Exception e) { Plugin.L.LogWarning("Hook ZoneTick failed: " + e.Message); }
+        }
+
+        // Enemy deaths are only watched once a boss has spawned, since every kill in the run would otherwise call it.
+        public static void EnsureEnemyDeath()
+        {
+            if (enemyDeathOn) return;
+            enemyDeathOn = true;
+            try { harmony.CreateClassProcessor(typeof(EnemyDeath)).Patch(); }
+            catch (Exception e) { Plugin.L.LogWarning("Hook EnemyDeath failed: " + e.Message); }
         }
 
         private static IEnumerable<MethodBase> Methods(Type type, params string[] names)
@@ -79,6 +88,36 @@ namespace DamageTracker
         {
             private static void Prefix(PlayerDamageDoneArgs __0) { long t = Perf.T(); Tracker.Damage(__0); Perf.Add(Sec.Damage, t); }
         }
+
+        // ---- milestones on the review timeline ------------------------------------------------
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerSecondaryObjectiveCompleted")]
+        private static class SecondaryDone { private static void Postfix() => Tracker.Event("secondary", "Secondary objective complete"); }
+
+        [HarmonyPatch]
+        private static class ObjectiveDone
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(LevelObjectiveTracker), "OnObjectiveCompleted");
+            private static void Postfix() => Tracker.Event("objective", "Objective complete");
+        }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
+        private static class BossSpawned { private static void Postfix() => Tracker.Event("boss", "Boss spawned"); }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
+        private static class BossSpawnedBy
+        {
+            private static void Postfix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __0) { try { Tracker.BossSpawnedBy(__0); } catch (Exception) { } }
+        }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerEnemyDeath")]
+        private static class EnemyDeath { private static void Postfix(EnemyDeathArgs __0) => Tracker.EnemyDied(__0); }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerDropPodLanded")]
+        private static class PodLanded { private static void Postfix() => Tracker.Event("pod", "Drop pod landed"); }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerPlayerEnteredDropPod")]
+        private static class PodEntered { private static void Postfix() => Tracker.Event("pod", "Entered the drop pod"); }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnThreatLevel")]
         private static class ThreatLevel { private static void Prefix(int __0) => Tracker.Threat(__0); }

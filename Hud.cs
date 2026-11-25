@@ -1,8 +1,10 @@
 // Author: Turtle-12
 // In run HUD. Rows are rebuilt four times a second; every frame only draws cached strings.
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 using EGameState = GameController.EGameState;
 
@@ -49,24 +51,102 @@ namespace DamageTracker
             GUI.color = old;
         }
 
-        // Vertical gradient in the game's report colors: top color fading to the bottom color. Drawn as a few flat
-        // bands of the built in white texture, so there is no texture of ours for the game to unload.
+        // Vertical gradient in the game's report colors: top color fading to the bottom color. The bottom color
+        // fills the whole bar and a few translucent layers of the top color, each shorter than the last, are laid
+        // over it. The layers overlap, so there are no seams between them at any scale.
         public static void Gradient(Rect r, int type, float alpha)
         {
-            int n = Mathf.Clamp((int)(r.height / 3f), 2, 10);
             Color bottom = Names.DamageColor[type], top = Names.DamageTop[type];
             var old = GUI.color;
-            float y0 = r.y;
-            for (int i = 0; i < n; i++)
-            {
-                float y1 = r.y + Mathf.Round(r.height * (i + 1) / n);
-                var c = Color.Lerp(top, bottom, (i + 0.5f) / n);
-                c.a = alpha;
-                GUI.color = c;
-                Tex(new Rect(r.x, y0, r.width, y1 - y0), Texture2D.whiteTexture);
-                y0 = y1;
-            }
+            bottom.a = alpha;
+            GUI.color = bottom;
+            Tex(r, Texture2D.whiteTexture);
+            top.a = alpha * 0.30f;
+            GUI.color = top;
+            float[] part = { 0.85f, 0.60f, 0.35f };
+            for (int i = 0; i < part.Length; i++) Tex(new Rect(r.x, r.y, r.width, r.height * part[i]), Texture2D.whiteTexture);
             GUI.color = old;
+        }
+
+        // ---- lines ------------------------------------------------------------------------------
+        // Drawn with the GPU line batch when it is available, since a rotated one pixel texture breaks up at
+        // shallow and steep angles. If the batch cannot be set up it falls back to rotated bars.
+
+        private static Material glMat;
+        private static bool glBroken;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool GlBegin()
+        {
+            if (glMat == null)
+            {
+                var sh = Shader.Find("Hidden/Internal-Colored");
+                if (sh == null) return false;
+                var m = new Material(sh);
+                m.hideFlags = HideFlags.HideAndDontSave;
+                m.SetInt("_SrcBlend", 5);
+                m.SetInt("_DstBlend", 10);
+                m.SetInt("_Cull", 0);
+                m.SetInt("_ZWrite", 0);
+                m.SetInt("_ZTest", 8);
+                IL2CPP.il2cpp_gchandle_new(m.Pointer, false);
+                glMat = m;
+            }
+            glMat.SetPass(0);
+            GL.PushMatrix();
+            GL.LoadPixelMatrix();
+            GL.Begin(7); // quads
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void GlSegment(Vector2 a, Vector2 b, Color c, float w, float h)
+        {
+            var d = b - a;
+            float len = d.magnitude;
+            if (len < 0.001f) return;
+            var n = new Vector2(-d.y, d.x) * (w * 0.5f / len);
+            GL.Color(c);
+            GL.Vertex3(a.x + n.x, h - (a.y + n.y), 0f);
+            GL.Vertex3(a.x - n.x, h - (a.y - n.y), 0f);
+            GL.Vertex3(b.x - n.x, h - (b.y - n.y), 0f);
+            GL.Vertex3(b.x + n.x, h - (b.y + n.y), 0f);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void GlEnd()
+        {
+            GL.End();
+            GL.PopMatrix();
+        }
+
+        // A connected line through the first n points.
+        public static void Lines(Vector2[] p, int n, Color c, float w)
+        {
+            if (n < 2) return;
+            if (Settings.SmoothLines.Value && !glBroken)
+            {
+                bool began = false;
+                try
+                {
+                    if (GlBegin())
+                    {
+                        began = true;
+                        float h = Screen.height;
+                        for (int i = 1; i < n; i++) GlSegment(p[i - 1], p[i], c, w, h);
+                        GlEnd();
+                        return;
+                    }
+                    glBroken = true;
+                }
+                catch (Exception e)
+                {
+                    glBroken = true;
+                    Plugin.L.LogWarning("GPU line drawing is not available, using bars: " + e.Message);
+                    if (began) { try { GL.PopMatrix(); } catch (Exception) { } }
+                }
+            }
+            for (int i = 1; i < n; i++) Line(p[i - 1], p[i], c, w);
         }
 
         // Diagonal hazard stripes: flat bars, rotated, inside a clip.

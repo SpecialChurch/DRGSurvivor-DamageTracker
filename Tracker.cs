@@ -114,6 +114,7 @@ namespace DamageTracker
             var r = Run;
             Run = null;
             Refresh(r);
+            MergeSplits(r);
             r.Duration = Clock;
             if (Settings.DebugLog.Value)
             {
@@ -273,7 +274,19 @@ namespace DamageTracker
 
         public static void Event(string kind, string text)
         {
-            Run?.Events.Add(new Ev { T = Clock, Kind = kind, Text = text });
+            var r = Run;
+            if (r == null) return;
+            // The game can report one objective twice, as an objective and as a secondary one. Keep a single entry.
+            if ((kind == "objective" || kind == "secondary") && r.Events.Count > 0)
+            {
+                var last = r.Events[r.Events.Count - 1];
+                if ((last.Kind == "objective" || last.Kind == "secondary") && Clock - last.T < 1.5f)
+                {
+                    if (kind == "secondary") { last.Kind = kind; last.Text = text; }
+                    return;
+                }
+            }
+            r.Events.Add(new Ev { T = Clock, Kind = kind, Text = text });
         }
 
         // ---- weapons ------------------------------------------------------------------------
@@ -379,6 +392,50 @@ namespace DamageTracker
                 s.Status[type] += stacks;
             else
                 Pending[type] += stacks;
+        }
+
+        // Some weapons are two handlers: one carries the damage and the other does the crit rolls. The second shows
+        // up with rolls and no damage, created at the same moment as the first. Its rolls are moved onto the first
+        // and it then has nothing to show, so the review leaves it out.
+        private static void MergeSplits(Run r)
+        {
+            foreach (var z in r.Sources)
+            {
+                if (z.Kind != Kind.Weapon || z.Total > 0 || z.Hits <= 0) continue;
+                SourceRec best = null;
+                foreach (var c in r.Sources)
+                {
+                    if (c == z || c.Kind != Kind.Weapon || c.Total <= 0 || c.Hits != 0 || Math.Abs(c.First - z.First) > 1f) continue;
+                    if (best == null || Math.Abs(c.First - z.First) < Math.Abs(best.First - z.First)) best = c;
+                }
+                if (best == null) continue;
+                best.Hits += z.Hits;
+                best.Crits += z.Crits;
+                best.Supers += z.Supers;
+                Plugin.L.LogInfo("Merged " + z.Name + " (" + z.Hits + " rolls, no damage) into " + best.Name);
+                z.Hits = z.Crits = z.Supers = 0;
+            }
+        }
+
+        // Boss tracking for the milestones: remember who spawned, then notice when it dies.
+        private static IntPtr bossPtr;
+
+        public static void BossSpawnedBy(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase o)
+        {
+            if (o == null || Run == null) return;
+            var en = o.TryCast<EnemySpawnArgs>()?.Enemy ?? o.TryCast<Enemy>();
+            if (en == null) return;
+            bossPtr = en.Pointer;
+            Hooks.EnsureEnemyDeath();
+        }
+
+        public static void EnemyDied(EnemyDeathArgs a)
+        {
+            if (bossPtr == IntPtr.Zero) return;
+            var en = a.Enemy;
+            if (en == null || en.Pointer != bossPtr) return;
+            bossPtr = IntPtr.Zero;
+            Event("boss", "Boss killed");
         }
 
         public static StatusFrame PushStatus(WeaponHandler h, bool other)

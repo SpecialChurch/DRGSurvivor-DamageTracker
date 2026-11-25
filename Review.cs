@@ -4,6 +4,7 @@
 // clicks cannot reach the buttons behind it.
 //
 //   Click a source: inspect it          Click its colored box: hide or show its line
+//   Hover a source: highlight its line and the milestones that mention it
 //   Mouse wheel over the graph: zoom    Click the graph: pin a moment, click a stage: zoom to it
 //   Left/Right: change run              Up/Down: change graph        1-9: toggle the nth source
 //   Home: reset zoom                    Review key or Escape: close
@@ -18,13 +19,26 @@ namespace DamageTracker
     internal static class Review
     {
         private struct Stage { public int Depth; public float T0, T1; public double Dmg; public int Threat; }
+        private struct TipRow { public string Label, Value; public Color Swatch; public bool HasSwatch; }
+
+        private sealed class Tip
+        {
+            public string Title, Sub, Foot;
+            public Color Accent = new Color(0.96f, 0.64f, 0.12f);
+            public Icon Icon;
+            public readonly List<TipRow> Rows = new();
+
+            public void Add(string label, string value) => Rows.Add(new TipRow { Label = label, Value = value });
+            public void Add(string label, string value, Color swatch) => Rows.Add(new TipRow { Label = label, Value = value, Swatch = swatch, HasSwatch = true });
+        }
 
         private static readonly string[] Metrics = { "TOTAL DAMAGE", "DPS (10 SECOND WINDOW)", "STATUS APPLIED" };
         private static readonly TextStyles Styles = new();
         private static readonly bool[] Hidden = new bool[64];
         private static readonly List<Stage> Stages = new();
+        private static Vector2[] pts = new Vector2[512];
         private static List<Run> runs = new();
-        private static int idx, metric, sel = -1, pin = -1, listTop, hoverStage = -1;
+        private static int idx, metric, sel = -1, pin = -1, listTop, hoverStage = -1, hoverSrc = -1, rowIndex;
         private static bool open, clicked, blocking, click, drawn;
         private static Vector2 clickPos, mouse, cp;
         private static float wheel, v0, v1;
@@ -34,9 +48,12 @@ namespace DamageTracker
         private static Run shown;
         private static int[] order = new int[0];
         private static UnityEngine.EventSystems.EventSystem blocked;
+        private static Tip tip;
 
         private static readonly Color Panelbg = new Color(0.03f, 0.05f, 0.06f, 0.96f);
         private static readonly Color Amber = new Color(0.96f, 0.64f, 0.12f);
+        private static readonly Color Card = new Color(0.07f, 0.08f, 0.09f, 1f);
+        private static readonly Color Zebra = new Color(1f, 1f, 1f, 0.035f);
 
         // ---- input ------------------------------------------------------------------------------
 
@@ -136,14 +153,17 @@ namespace DamageTracker
             return false;
         }
 
+        private static bool Used(SourceRec s) => s.Total > 0 || s.Stacks > 0;
+
         private static void Prepare(Run run)
         {
             shown = run;
             sel = pin = -1;
             listTop = 0;
             v0 = v1 = 0;
-            order = new int[run.Sources.Count];
-            for (int i = 0; i < order.Length; i++) order[i] = i;
+            var list = new List<int>();
+            for (int i = 0; i < run.Sources.Count; i++) if (Used(run.Sources[i])) list.Add(i); // a source that did nothing is not listed
+            order = list.ToArray();
             Array.Sort(order, (a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
             Array.Clear(Hidden, 0, Hidden.Length);
 
@@ -164,13 +184,18 @@ namespace DamageTracker
 
         private static bool Clicked(Rect r) => click && r.Contains(cp);
 
+        private static Color A(Color c, float a) { c.a = a; return c; }
+
         private static bool Button(Rect r, string label, bool active)
         {
             var st = Styles;
             bool hover = r.Contains(mouse);
             if (active) Gfx.Gradient(r, 2, 1f);
-            else Gfx.Fill(r, hover ? new Color(0.20f, 0.17f, 0.10f) : new Color(0.08f, 0.09f, 0.10f));
-            Gfx.Rim(r, new Color(Amber.r, Amber.g, Amber.b, hover || active ? 0.9f : 0.4f), 1f);
+            else Gfx.Fill(r, hover ? new Color(0.20f, 0.15f, 0.07f) : new Color(0.08f, 0.09f, 0.10f));
+            Gfx.Fill(new Rect(r.x, r.y, r.width, 1), new Color(1f, 1f, 1f, active ? 0.35f : hover ? 0.18f : 0.08f));       // top highlight
+            Gfx.Fill(new Rect(r.x, r.yMax - 2, r.width, 2), new Color(0f, 0f, 0f, active ? 0.30f : 0.45f));                // bottom shade
+            Gfx.Rim(r, A(Amber, hover || active ? 0.95f : 0.35f), 1f);
+            Gfx.Fill(new Rect(r.x, r.y, 4, 4), new Color(0.03f, 0.04f, 0.05f));                                            // cut corner
             GUI.Label(r, label, active ? st.CenK : st.Cen);
             return Clicked(r);
         }
@@ -179,27 +204,68 @@ namespace DamageTracker
         private static Rect Panel(Rect r, string title)
         {
             var st = Styles;
+            Gfx.Fill(new Rect(r.x + 3, r.y + 3, r.width, r.height), new Color(0f, 0f, 0f, 0.35f));
             Gfx.Fill(r, Panelbg);
-            Gfx.Rim(r, new Color(Amber.r, Amber.g, Amber.b, 0.35f), 1f);
+            Gfx.Rim(r, A(Amber, 0.35f), 1f);
             float hh = Settings.HeaderSize.Value + 8;
             var bar = new Rect(r.x, r.y, r.width, hh);
             Gfx.Gradient(bar, 2, 1f);
             Gfx.Fill(new Rect(r.x, r.y, 10, 10), new Color(0.10f, 0.07f, 0.02f)); // the notch in the corner
+            Gfx.Fill(new Rect(r.x, bar.yMax, r.width, 2), new Color(0f, 0f, 0f, 0.35f));
             GUI.Label(new Rect(r.x + 16, r.y, r.width - 24, hh), title, st.HeadK);
-            return new Rect(r.x + 1, r.y + hh + 1, r.width - 2, r.height - hh - 2);
+            return new Rect(r.x + 1, r.y + hh + 2, r.width - 2, r.height - hh - 3);
         }
 
-        private static void Tooltip(List<string> lines, Vector2 at, Rect bounds)
+        // Small boxed number: caption above, value below, colored edge on top.
+        private static void KpiCard(Rect r, string caption, string value, Color accent)
         {
-            if (lines.Count == 0) return;
             var st = Styles;
-            float lh = Settings.BodySize.Value + 4, w = 330, h = lines.Count * lh + 10;
-            float x = at.x + 18 + w > bounds.xMax ? at.x - 18 - w : at.x + 18;
-            float y = Mathf.Clamp(at.y + 12, bounds.y, bounds.yMax - h);
+            Gfx.Fill(r, Card);
+            Gfx.Fill(new Rect(r.x, r.y, r.width, 2), accent);
+            Gfx.Rim(r, new Color(1f, 1f, 1f, 0.06f), 1f);
+            GUI.Label(new Rect(r.x + 8, r.y + 4, r.width - 12, 18), caption, st.ColL);
+            st.Draw(new Rect(r.x + 6, r.y + 20, r.width - 12, r.height - 22), value, st.Num, st.NumD);
+        }
+
+        private static void ShowTip(Tip t) { if (tip == null) tip = t; }
+
+        private static void DrawTip(Tip t, Vector2 at, Rect bounds)
+        {
+            var st = Styles;
+            float lh = Settings.BodySize.Value + 5, w = 340, pad = 10;
+            float head = lh + 12 + (t.Sub != null ? lh - 4 : 0);
+            float h = head + t.Rows.Count * lh + (t.Foot != null ? lh + 4 : 0) + 6;
+            float x = at.x + 20 + w > bounds.xMax ? at.x - 20 - w : at.x + 20;
+            float y = Mathf.Clamp(at.y + 14, bounds.y, Mathf.Max(bounds.y, bounds.yMax - h));
             var r = new Rect(x, y, w, h);
-            Gfx.Fill(r, new Color(0.02f, 0.03f, 0.04f, 0.97f));
-            Gfx.Rim(r, new Color(Amber.r, Amber.g, Amber.b, 0.8f), 1f);
-            for (int i = 0; i < lines.Count; i++) GUI.Label(new Rect(x + 8, y + 5 + i * lh, w - 16, lh), lines[i], i == 0 ? st.Head : st.Body);
+            Gfx.Fill(new Rect(r.x + 4, r.y + 4, r.width, r.height), new Color(0f, 0f, 0f, 0.5f));
+            Gfx.Fill(r, new Color(0.02f, 0.03f, 0.04f, 0.98f));
+            Gfx.Rim(r, A(t.Accent, 0.9f), 1f);
+            Gfx.Fill(new Rect(r.x, r.y, r.width, head), new Color(t.Accent.r * 0.25f, t.Accent.g * 0.25f, t.Accent.b * 0.25f, 1f));
+            Gfx.Fill(new Rect(r.x, r.y, 4, r.height), t.Accent);
+            Gfx.Fill(new Rect(r.x + 4, r.y + head, r.width - 4, 1), A(t.Accent, 0.6f));
+
+            float tx = r.x + pad + 4;
+            if (t.Icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(tx, r.y + 6, lh + 2, lh + 2), t.Icon); tx += lh + 10; }
+            GUI.Label(new Rect(tx, r.y + 4, r.xMax - tx - pad, lh + 4), t.Title, st.Head);
+            if (t.Sub != null) GUI.Label(new Rect(tx, r.y + 6 + lh, r.xMax - tx - pad, lh - 4), t.Sub, st.ColL);
+
+            float yy = r.y + head + 4;
+            for (int i = 0; i < t.Rows.Count; i++)
+            {
+                var row = t.Rows[i];
+                if (i % 2 == 0) Gfx.Fill(new Rect(r.x + 5, yy, r.width - 6, lh), Zebra);
+                float lx = r.x + pad + 4;
+                if (row.HasSwatch) { Gfx.Fill(new Rect(lx, yy + lh / 2 - 4, 8, 8), row.Swatch); lx += 14; }
+                if (row.Value == null) GUI.Label(new Rect(lx, yy, r.xMax - lx - pad, lh), row.Label, st.Body);
+                else
+                {
+                    GUI.Label(new Rect(lx, yy, w * 0.55f, lh), row.Label, st.Body);
+                    st.Draw(new Rect(r.x + w * 0.45f, yy, w * 0.55f - pad, lh), row.Value, st.Num, st.NumD);
+                }
+                yy += lh;
+            }
+            if (t.Foot != null) GUI.Label(new Rect(r.x + pad + 4, yy + 2, w - 2 * pad, lh), t.Foot, st.ColL);
         }
 
         private static double Sum(Sample s)
@@ -218,6 +284,8 @@ namespace DamageTracker
             click = clicked;
             cp = clickPos;
             clicked = false;
+            tip = null;
+            hoverSrc = -1;
             float wh = wheel;
             wheel = 0;
             float W = Screen.width, H = Screen.height;
@@ -248,8 +316,8 @@ namespace DamageTracker
             x += 70;
             for (int i = 0; i < Metrics.Length; i++)
             {
-                if (Button(new Rect(x, y, 210, ch), Metrics[i], metric == i)) metric = i;
-                x += 214;
+                if (Button(new Rect(x, y, 230, ch), Metrics[i], metric == i)) metric = i;
+                x += 234;
             }
             if (Button(new Rect(x + 16, y, 130, ch), "RESET ZOOM", false)) v0 = v1 = 0;
 
@@ -258,26 +326,46 @@ namespace DamageTracker
                 " total   " + Fmt.Num(dps) + " dps   max threat " + run.MaxThreat, st.Num, st.NumD);
 
             float top = y + ch * 2 + 12, contentH = H - top - 34, leftW = Mathf.Round((W - 2 * m) * 0.34f), gap = 10;
-            float srcH = Mathf.Round(contentH * 0.56f), graphH = Mathf.Round(contentH * 0.66f);
+            float srcH = Mathf.Round(contentH * 0.52f), graphH = Mathf.Round(contentH * 0.70f);
             var srcRect = new Rect(m, top, leftW, srcH);
             var detRect = new Rect(m, top + srcH + gap, leftW, contentH - srcH - gap);
             var graphRect = new Rect(m + leftW + gap, top, W - 2 * m - leftW - gap, graphH);
             var stageRect = new Rect(graphRect.x, top + graphH + gap, graphRect.width, contentH - graphH - gap);
 
-            var tips = new List<string>();
             if (srcRect.Contains(mouse) && wh != 0) { listTop = Mathf.Max(0, listTop + (wh > 0 ? 1 : -1)); wh = 0; }
             DrawStages(run, stageRect);
-            DrawSources(run, srcRect, tips);
-            DrawGraph(run, graphRect, wh, tips);
+            DrawSources(run, srcRect);
+            DrawGraph(run, graphRect, wh);
             DrawDetails(run, detRect);
-
-            string hint = "Click a source to inspect it    Click its box to hide it    Wheel: zoom the graph    Click the graph to pin a moment    Left/Right: run    Up/Down: graph    " +
-                          Settings.ReviewKey.Value + ": close";
-            st.Draw(new Rect(m, H - 30, W - 2 * m, 24), hint, st.ColL, st.ColLD);
-            Tooltip(tips, mouse, new Rect(0, 0, W, H));
+            DrawHints(m, H - 28, W - 2 * m);
+            if (tip != null) DrawTip(tip, mouse, new Rect(0, 0, W, H));
         }
 
-        private static void DrawSources(Run run, Rect panel, List<string> tips)
+        // Key caps and what they do.
+        private static void DrawHints(float x, float y, float w)
+        {
+            var st = Styles;
+            string[,] h =
+            {
+                { "Click", "inspect a source" }, { "Box", "hide its line" }, { "Hover", "highlight" }, { "Wheel", "zoom graph" },
+                { "Click graph", "pin a moment" }, { "< >", "change run" }, { "Up Down", "change graph" }, { Settings.ReviewKey.Value, "close" }
+            };
+            float cw = st.ColL.fontSize * 0.55f;
+            for (int i = 0; i < h.GetLength(0); i++)
+            {
+                string k = h[i, 0], d = h[i, 1];
+                float kw = k.Length * cw + 12, dw = d.Length * cw + 10;
+                if (x + kw + dw > x + w + 400) break;
+                var cap = new Rect(x, y + 2, kw, 20);
+                Gfx.Fill(cap, new Color(0.12f, 0.12f, 0.13f));
+                Gfx.Rim(cap, A(Amber, 0.5f), 1f);
+                GUI.Label(cap, k, st.Cen);
+                GUI.Label(new Rect(x + kw + 4, y + 2, dw, 20), d, st.ColL);
+                x += kw + dw + 14;
+            }
+        }
+
+        private static void DrawSources(Run run, Rect panel)
         {
             var st = Styles;
             var c = Panel(panel, "SOURCES");
@@ -288,8 +376,9 @@ namespace DamageTracker
             GUI.Label(new Rect(right - cShare - cDps, c.y, cDps, chh), "DPS", st.ColR);
             GUI.Label(new Rect(right - cShare - cDps - cTotal, c.y, cTotal, chh), "TOTAL", st.ColR);
             GUI.Label(new Rect(c.x + 30, c.y, 100, chh), "SOURCE", st.ColL);
+            Gfx.Fill(new Rect(c.x + 4, c.y + chh - 1, c.width - 8, 1), A(Amber, 0.4f));
 
-            float y = c.y + chh;
+            float y = c.y + chh + 2;
             int visible = Mathf.Max(1, (int)((c.yMax - y) / (rh + 2)));
             listTop = Mathf.Clamp(listTop, 0, Mathf.Max(0, order.Length - visible));
             double top = order.Length > 0 ? Math.Max(1, run.Sources[order[0]].Total) : 1;
@@ -301,10 +390,11 @@ namespace DamageTracker
                 var row = new Rect(c.x + 4, y, c.width - 8, rh);
                 bool hover = row.Contains(mouse);
                 Gfx.Fill(row, hover ? new Color(0.14f, 0.11f, 0.05f, 1f) : new Color(0.06f, 0.07f, 0.08f, 1f));
-                var bar = new Rect(row.x, row.y, row.width * (float)(s.Total / top), row.height);
+                var bar = new Rect(row.x, row.y, Mathf.Max(2f, row.width * (float)(s.Total / top)), row.height);
                 if (s.Type >= 0) Gfx.Gradient(bar, s.Type, off ? 0.18f : 0.8f);
                 else { var col = s.Color; col.a = off ? 0.15f : 0.65f; Gfx.Fill(bar, col); }
                 if (src == sel) Gfx.Rim(row, Amber, 2f);
+                else if (hover) Gfx.Rim(row, A(Amber, 0.6f), 1f);
 
                 var box = new Rect(row.x + 6, y + rh / 2 - 7, 14, 14);
                 if (off) Gfx.Rim(box, s.Color, 2f); else Gfx.Fill(box, s.Color);
@@ -319,22 +409,45 @@ namespace DamageTracker
 
                 if (Clicked(box)) { if (src < 64) Hidden[src] = !Hidden[src]; }
                 else if (Clicked(row)) sel = sel == src ? -1 : src;
-                if (hover && tips.Count == 0) SourceTip(run, s, tips);
+                if (hover) { hoverSrc = src; ShowTip(SourceTip(run, s)); }
                 y += rh + 2;
             }
             if (order.Length > visible)
                 GUI.Label(new Rect(c.x, c.yMax - 18, c.width - 8, 18), (listTop + 1) + "-" + Mathf.Min(order.Length, listTop + visible) + " of " + order.Length + "  (wheel scrolls)", st.ColR);
         }
 
-        private static void SourceTip(Run run, SourceRec s, List<string> tips)
+        private static string KindName(SourceRec s)
         {
-            tips.Add(s.Name);
-            tips.Add("Total " + Fmt.Full(s.Total) + "   Share " + Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0));
-            tips.Add("DPS " + Fmt.Num(s.Dps));
-            if (s.Hits > 0) tips.Add("Crit " + Fmt.Pct(s.Crits * 100.0 / s.Hits) + "   Super " + Fmt.Pct(s.Supers * 100.0 / s.Hits));
-            if (s.Stacks > 0) tips.Add("Status applied " + Fmt.Full(s.Stacks));
-            tips.Add("Click for details");
+            switch (s.Kind)
+            {
+                case Kind.Weapon: return "Weapon";
+                case Kind.Dot: return "Damage over time";
+                case Kind.Hazard: return "Hazard";
+                case Kind.Untracked: return "Not attributed";
+                case Kind.Direct: return "Direct";
+                case Kind.Artifact: return "Artifact";
+            }
+            return "";
         }
+
+        private static Tip SourceTip(Run run, SourceRec s)
+        {
+            var t = new Tip { Title = s.Name, Accent = s.Color, Icon = Hud.IconFor(s) };
+            t.Sub = KindName(s) + (s.Type >= 0 ? "  -  " + Names.Damage[s.Type] : "");
+            t.Add("Total", Fmt.Full(s.Total));
+            t.Add("Share of run", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0));
+            t.Add("DPS (average)", Fmt.Num(s.Dps));
+            if (s.Hits > 0)
+            {
+                t.Add("Crit rate", Fmt.Pct(s.Crits * 100.0 / s.Hits));
+                t.Add("Super crit rate", Fmt.Pct(s.Supers * 100.0 / s.Hits));
+            }
+            if (s.Stacks > 0) t.Add("Status applied", Fmt.Full(s.Stacks));
+            t.Foot = "Click for details";
+            return t;
+        }
+
+        private static bool Live(Run run, int s) => metric == 2 || (s < run.Sources.Count && Used(run.Sources[s]));
 
         private static double Value(Run run, int i, int series, int window)
         {
@@ -352,14 +465,49 @@ namespace DamageTracker
         private static bool Visible(Run run, int series)
         {
             if (metric == 2) return run.StatusGlobal[series + 1] > 0;
-            return series >= 64 || !Hidden[series];
+            return Live(run, series) && (series >= 64 || !Hidden[series]);
         }
 
         private static Color SeriesColor(Run run, int series) => metric == 2 ? Names.StatusColor[series + 1] : run.Sources[series].Color;
 
         private static string SeriesName(Run run, int series) => metric == 2 ? Names.Status[series + 1] : run.Sources[series].Name;
 
-        private static void DrawGraph(Run run, Rect panel, float wh, List<string> tips)
+        // Milestones drawn on the graph. Upgrade and threat events repeat other information and are left out.
+        private static bool Milestone(Ev ev) => ev.Kind != "threat" && ev.Kind != "stage" && ev.Kind != "upgrade" && ev.Kind != "damagetype";
+
+        private static Color EventColor(string kind)
+        {
+            switch (kind)
+            {
+                case "weapon": return new Color(1f, 0.85f, 0.2f);
+                case "artifact": return new Color(0.8f, 0.5f, 1f);
+                case "overclock": return new Color(1f, 0.55f, 0.2f);
+                case "objective": return new Color(0.45f, 1f, 0.55f);
+                case "secondary": return new Color(0.35f, 0.85f, 0.75f);
+                case "boss": return new Color(1f, 0.3f, 0.3f);
+                case "pod": return new Color(1f, 1f, 1f);
+                default: return new Color(0.5f, 0.9f, 1f);
+            }
+        }
+
+        // The words shown beside a milestone line.
+        private static string EventLabel(Ev ev)
+        {
+            string t = ev.Text ?? "";
+            if (ev.Kind == "weapon" && t.StartsWith("New weapon: ")) return "+ " + t.Substring(12);
+            if (ev.Kind == "artifact" && t.StartsWith("Artifact: ")) return t.Substring(10);
+            if (ev.Kind == "level")
+            {
+                int k = t.LastIndexOf(" level ");
+                if (k > 0) return t.Substring(0, k) + " Lv " + t.Substring(k + 7);
+            }
+            if (ev.Kind == "overclock") { int k = t.IndexOf(" overclock: "); if (k > 0) return t.Substring(0, k) + " OC"; }
+            return t;
+        }
+
+        private static bool Mentions(Ev ev, SourceRec s) => ev.Text != null && s != null && ev.Text.IndexOf(s.Name, StringComparison.Ordinal) >= 0;
+
+        private static void DrawGraph(Run run, Rect panel, float wh)
         {
             var st = Styles;
             var c = Panel(panel, Metrics[metric]);
@@ -369,7 +517,8 @@ namespace DamageTracker
             float tMax = smp[smp.Count - 1].T, interval = Mathf.Max(0.5f, smp[1].T - smp[0].T);
             int window = Mathf.Max(1, Mathf.RoundToInt(10f / interval));
             if (v1 <= v0 || v1 > tMax + 0.01f) { v0 = 0; v1 = tMax; }
-            var plot = new Rect(c.x + 72, c.y + 26, c.width - 92, c.height - 58);
+            float strip = Mathf.Clamp(c.height * 0.26f, 70f, 130f);
+            var plot = new Rect(c.x + 72, c.y + strip + 4, c.width - 92, c.height - strip - 34);
 
             if (wh != 0 && plot.Contains(mouse))
             {
@@ -386,6 +535,9 @@ namespace DamageTracker
             for (int i = i0; i <= i1; i++)
                 for (int s = 0; s < n; s++)
                     if (Visible(run, s)) yMax = Math.Max(yMax, Value(run, i, s, window));
+
+            int focus = metric == 2 ? -1 : hoverSrc >= 0 ? hoverSrc : sel;
+            var focusSrc = focus >= 0 && focus < run.Sources.Count ? run.Sources[focus] : null;
 
             // grid and axis labels
             for (int t = 0; t <= 4; t++)
@@ -408,7 +560,7 @@ namespace DamageTracker
                 if (k == hoverStage)
                 {
                     float ca = Mathf.Max(plot.x, xa), cb = Mathf.Min(plot.xMax, xb);
-                    if (cb > ca) Gfx.Fill(new Rect(ca, plot.y, cb - ca, plot.height), new Color(Amber.r, Amber.g, Amber.b, 0.12f));
+                    if (cb > ca) Gfx.Fill(new Rect(ca, plot.y, cb - ca, plot.height), A(Amber, 0.12f));
                 }
                 if (xa < plot.x || xa > plot.xMax) continue;
                 if (k > 0) Gfx.Fill(new Rect(xa, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.28f));
@@ -417,38 +569,60 @@ namespace DamageTracker
                 if (Clicked(label)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
             }
 
+            // milestones: a line from the label strip down through the whole plot, label written along it
+            var stripRect = new Rect(plot.x, c.y + 2, plot.width, strip - 22);
+            float labelH = st.ColL.fontSize + 3, lastLabel = -1000f;
+            bool onMarker = false;
+            Tip evTip = null;
+            foreach (var ev in run.Events)
+            {
+                if (!Milestone(ev) || ev.T < v0 || ev.T > v1) continue;
+                float xx = plot.x + plot.width * (ev.T - v0) / view;
+                var col = EventColor(ev.Kind);
+                bool major = ev.Kind == "objective" || ev.Kind == "secondary" || ev.Kind == "boss" || ev.Kind == "pod";
+                float alpha = major ? 0.75f : 0.40f;
+                bool match = focusSrc != null && Mentions(ev, focusSrc);
+                if (focusSrc != null) alpha = match ? 0.95f : 0.10f;
+                Gfx.Fill(new Rect(xx - (major || match ? 1f : 0.5f), stripRect.yMax, major || match ? 2.5f : 1.5f, plot.yMax - stripRect.yMax), A(col, alpha));
+                Gfx.Fill(new Rect(xx - 3, stripRect.yMax - 3, 6, 6), A(col, Mathf.Min(1f, alpha + 0.2f)));
+
+                if (xx - lastLabel >= labelH || match)
+                {
+                    lastLabel = xx;
+                    var saved = GUI.matrix;
+                    GUIUtility.RotateAroundPivot(-90f, new Vector2(xx, stripRect.yMax - 6));
+                    var old = GUI.color;
+                    GUI.color = new Color(1f, 1f, 1f, focusSrc != null && !match ? 0.25f : 1f);
+                    GUI.Label(new Rect(xx - labelH * 0.5f, stripRect.yMax - 6 - labelH * 0.5f, stripRect.height - 4, labelH), EventLabel(ev), match ? st.Body : st.ColL);
+                    GUI.color = old;
+                    GUI.matrix = saved;
+                }
+
+                if (Mathf.Abs(mouse.x - xx) < 5f && mouse.y > stripRect.y && mouse.y < plot.y + 8)
+                {
+                    onMarker = true;
+                    if (evTip == null) evTip = new Tip { Title = Fmt.Time(ev.T), Sub = ev.Kind.Substring(0, 1).ToUpperInvariant() + ev.Kind.Substring(1), Accent = col };
+                    evTip.Add(ev.Text, null);
+                    if (click && Mathf.Abs(cp.x - xx) < 5f) pin = Mathf.Clamp(Mathf.RoundToInt((ev.T - smp[0].T) / interval), 0, smp.Count - 1);
+                }
+            }
+            if (evTip != null) ShowTip(evTip);
+
             // lines
+            if (pts.Length < i1 - i0 + 2) pts = new Vector2[(i1 - i0 + 2) * 2];
             for (int s = 0; s < n; s++)
             {
                 if (!Visible(run, s)) continue;
                 var col = SeriesColor(run, s);
-                bool focus = metric != 2 && s == sel;
-                if (metric != 2 && sel >= 0 && !focus) col.a = 0.35f;
-                Vector2 prev = default;
+                bool isFocus = metric != 2 && s == focus;
+                if (metric != 2 && focus >= 0 && !isFocus) col.a = 0.28f;
+                int count = 0;
                 for (int i = i0; i <= i1; i++)
                 {
-                    var p = new Vector2(plot.x + plot.width * (smp[i].T - v0) / view, plot.yMax - plot.height * (float)(Value(run, i, s, window) / yMax));
-                    p.x = Mathf.Clamp(p.x, plot.x, plot.xMax);
-                    if (i > i0) Gfx.Line(prev, p, col, focus ? 4f : 2f);
-                    prev = p;
+                    float px = Mathf.Clamp(plot.x + plot.width * (smp[i].T - v0) / view, plot.x, plot.xMax);
+                    pts[count++] = new Vector2(px, plot.yMax - plot.height * (float)(Value(run, i, s, window) / yMax));
                 }
-            }
-
-            // event markers along the bottom
-            bool onMarker = false;
-            foreach (var ev in run.Events)
-            {
-                if (ev.Kind == "threat" || ev.Kind == "stage" || ev.T < v0 || ev.T > v1) continue;
-                float xx = plot.x + plot.width * (ev.T - v0) / view;
-                var col = ev.Kind == "weapon" ? new Color(1f, 0.85f, 0.2f) : ev.Kind == "artifact" ? new Color(0.8f, 0.5f, 1f) : ev.Kind == "damagetype" ? new Color(1f, 0.45f, 0.3f) : new Color(0.5f, 0.9f, 1f);
-                Gfx.Fill(new Rect(xx - 2, plot.yMax - 14, 4, 14), col);
-                if (Mathf.Abs(mouse.x - xx) < 5 && mouse.y > plot.yMax - 28 && mouse.y < plot.yMax + 2)
-                {
-                    onMarker = true;
-                    if (tips.Count == 0) tips.Add(Fmt.Time(ev.T));
-                    tips.Add(ev.Text);
-                    if (click && Mathf.Abs(cp.x - xx) < 5) pin = Mathf.Clamp(Mathf.RoundToInt((ev.T - smp[0].T) / interval), 0, smp.Count - 1);
-                }
+                Gfx.Lines(pts, count, col, isFocus ? 4f : 2f);
             }
 
             // pin and hover
@@ -463,32 +637,32 @@ namespace DamageTracker
                 int i = Mathf.Clamp(Mathf.RoundToInt((v0 + view * (mouse.x - plot.x) / plot.width - smp[0].T) / interval), 0, smp.Count - 1);
                 float xx = plot.x + plot.width * (smp[i].T - v0) / view;
                 Gfx.Fill(new Rect(xx, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.6f));
-                if (tips.Count == 0) MomentTip(run, i, window, tips);
+                ShowTip(MomentTip(run, i, window, false));
                 if (Clicked(plot)) pin = pin == i ? -1 : i;
             }
             if (pin >= 0)
             {
-                var pt = new List<string>();
-                MomentTip(run, pin, window, pt);
-                pt[0] = "PINNED  " + pt[0];
-                Tooltip(pt, new Vector2(plot.x + 20, plot.y + 20), new Rect(plot.x, plot.y, plot.width, plot.height));
+                var pt = MomentTip(run, pin, window, true);
+                DrawTip(pt, new Vector2(plot.x + 20, plot.y + 20), new Rect(plot.x, plot.y, plot.width, plot.height));
             }
         }
 
-        private static void MomentTip(Run run, int i, int window, List<string> tips)
+        private static Tip MomentTip(Run run, int i, int window, bool pinned)
         {
             var s = run.Samples[i];
-            tips.Add(Fmt.Time(s.T) + "   depth " + (s.Depth + 1) + "   threat " + s.Threat);
-            var vals = new List<KeyValuePair<double, string>>();
+            var t = new Tip { Title = (pinned ? "PINNED  " : "") + Fmt.Time(s.T), Sub = "Depth " + (s.Depth + 1) + "   Threat " + s.Threat };
+            var vals = new List<KeyValuePair<double, int>>();
             int n = metric == 2 ? 6 : run.Sources.Count;
             for (int k = 0; k < n; k++)
             {
                 if (!Visible(run, k)) continue;
                 double v = Value(run, i, k, window);
-                if (v > 0) vals.Add(new KeyValuePair<double, string>(v, SeriesName(run, k) + "   " + Fmt.Num(v)));
+                if (v > 0) vals.Add(new KeyValuePair<double, int>(v, k));
             }
             vals.Sort((a, b) => b.Key.CompareTo(a.Key));
-            for (int k = 0; k < Mathf.Min(9, vals.Count); k++) tips.Add(vals[k].Value);
+            for (int k = 0; k < Mathf.Min(9, vals.Count); k++) t.Add(SeriesName(run, vals[k].Value), Fmt.Num(vals[k].Key), SeriesColor(run, vals[k].Value));
+            if (vals.Count == 0) t.Add("Nothing happening", null);
+            return t;
         }
 
         private static void DrawStages(Run run, Rect panel)
@@ -500,14 +674,15 @@ namespace DamageTracker
             float[] col = { 0f, 0.16f, 0.40f, 0.62f, 0.82f };
             string[] head = { "STAGE", "TIME", "DAMAGE", "DPS", "THREAT" };
             for (int k = 0; k < head.Length; k++) GUI.Label(new Rect(x + w * col[k], c.y, w * 0.2f, 22), head[k], st.ColL);
-            float y = c.y + 22;
+            Gfx.Fill(new Rect(c.x + 4, c.y + 21, c.width - 8, 1), A(Amber, 0.4f));
+            float y = c.y + 24;
             for (int k = 0; k < Stages.Count && y + rh <= c.yMax; k++)
             {
                 var sg = Stages[k];
                 var row = new Rect(c.x + 4, y, c.width - 8, rh);
                 bool hover = row.Contains(mouse);
                 Gfx.Fill(row, hover ? new Color(0.14f, 0.11f, 0.05f) : new Color(0.06f, 0.07f, 0.08f));
-                if (hover) hoverStage = k;
+                if (hover) { hoverStage = k; Gfx.Rim(row, A(Amber, 0.6f), 1f); }
                 float dt = Mathf.Max(1f, sg.T1 - sg.T0);
                 st.Draw(new Rect(x + w * col[0], y, w * 0.16f, rh), "Stage " + (sg.Depth + 1), st.Body, st.BodyD);
                 GUI.Label(new Rect(x + w * col[1], y, w * 0.24f, rh), Fmt.Time(sg.T0) + " - " + Fmt.Time(sg.T1), Styles.Body);
@@ -526,36 +701,48 @@ namespace DamageTracker
             var c = Panel(panel, one ? "DETAILS" : "RUN SUMMARY");
             float x = c.x + 10, y = c.y + 6, w = c.width - 20, lh = Settings.BodySize.Value + 6;
             float limit = c.yMax - lh;
+            rowIndex = 0;
+            float cardH = Mathf.Max(46, Settings.NumberSize.Value + 28), cw = (w - 12) / 3f;
 
             if (!one)
             {
-                Row(ref y, x, w, lh, "Total damage", Fmt.Full(run.Total), limit);
-                Row(ref y, x, w, lh, "Duration", Fmt.Time(run.Duration), limit);
-                Row(ref y, x, w, lh, "Average DPS", Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0), limit);
+                double avg = run.Duration > 0 ? run.Total / run.Duration : 0;
+                KpiCard(new Rect(x, y, cw, cardH), "TOTAL DAMAGE", Fmt.Num(run.Total), Names.DamageColor[2]);
+                KpiCard(new Rect(x + cw + 6, y, cw, cardH), "AVERAGE DPS", Fmt.Num(avg), Names.DamageColor[0]);
+                KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "DURATION", Fmt.Time(run.Duration), Names.DamageColor[1]);
+                y += cardH + 8;
                 if (run.Rolls > 0)
                 {
                     Row(ref y, x, w, lh, "Crit rate", Fmt.Pct(run.Crits * 100.0 / run.Rolls) + "  (base chance " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ")", limit);
                     Row(ref y, x, w, lh, "Super crit rate", Fmt.Pct(run.Supers * 100.0 / run.Rolls), limit);
                 }
+                Row(ref y, x, w, lh, "Total damage (exact)", Fmt.Full(run.Total), limit);
+                bool any = false;
+                for (int k = 1; k < 7; k++) if (run.StatusGlobal[k] > 0) any = true;
+                if (any && y < limit) { GUI.Label(new Rect(x, y + 4, w, lh), "STATUS APPLIED", st.ColL); y += lh + 2; }
                 for (int k = 1; k < 7; k++)
                     if (run.StatusGlobal[k] > 0) StatusBar(ref y, x, w, lh, k, run.StatusGlobal[k], run.StatusGlobal, limit);
-                if (y < limit) GUI.Label(new Rect(x, y + 4, w, lh), "Click a source to inspect it.", st.Body);
+                if (y < limit) GUI.Label(new Rect(x, y + 6, w, lh), "Click a source to inspect it.", st.ColL);
                 return;
             }
 
             var s = run.Sources[sel];
-            float ih = lh + 6;
+            float ih = lh + 8;
             var icon = Hud.IconFor(s);
-            float nx = x;
-            if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(x, y, ih, ih), icon); nx += ih + 6; }
-            GUI.Label(new Rect(nx, y, w - nx + x - 70, ih), s.Name, st.Head);
+            Gfx.Fill(new Rect(x, y, 4, ih), s.Color);
+            float nx = x + 10;
+            if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(nx, y + 2, ih - 4, ih - 4), icon); nx += ih + 2; }
+            GUI.Label(new Rect(nx, y, w - nx + x - ih - 4, ih), s.Name, st.Head);
             var ti = Icons.Type(s.Type);
-            if (ti != null && Settings.ShowReviewIcons.Value) Icons.Draw(new Rect(x + w - ih, y, ih, ih), ti);
+            if (ti != null && Settings.ShowReviewIcons.Value) Icons.Draw(new Rect(x + w - ih, y + 2, ih - 4, ih - 4), ti);
             y += ih + 4;
+            GUI.Label(new Rect(x, y, w, lh - 2), KindName(s) + (s.Type >= 0 ? "  -  " + Names.Damage[s.Type] + " damage" : ""), st.ColL);
+            y += lh;
 
-            Row(ref y, x, w, lh, "Total damage", Fmt.Full(s.Total), limit);
-            Row(ref y, x, w, lh, "Share of run", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0), limit);
-            Row(ref y, x, w, lh, "DPS (average)", Fmt.Num(s.Dps), limit);
+            KpiCard(new Rect(x, y, cw, cardH), "TOTAL", Fmt.Num(s.Total), s.Color);
+            KpiCard(new Rect(x + cw + 6, y, cw, cardH), "SHARE", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0), s.Color);
+            KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "AVERAGE DPS", Fmt.Num(s.Dps), s.Color);
+            y += cardH + 8;
 
             var smp = run.Samples;
             float interval = smp.Count > 1 ? Mathf.Max(0.5f, smp[1].T - smp[0].T) : 2f;
@@ -571,6 +758,7 @@ namespace DamageTracker
                 float dt = smp[i].T - smp[j].T;
                 if (dt > 0.1f && (now - before) / dt > peak) { peak = (now - before) / dt; peakT = smp[i].T; }
             }
+            Row(ref y, x, w, lh, "Total damage (exact)", Fmt.Full(s.Total), limit);
             if (first >= 0) Row(ref y, x, w, lh, "First damage", Fmt.Time(first), limit);
             if (peak > 0) Row(ref y, x, w, lh, "Peak DPS (10 s)", Fmt.Num(peak) + "  at " + Fmt.Time(peakT), limit);
             if (s.Hits > 0)
@@ -587,6 +775,7 @@ namespace DamageTracker
         private static void Row(ref float y, float x, float w, float lh, string label, string value, float limit)
         {
             if (y > limit) return;
+            if ((rowIndex++ & 1) == 0) Gfx.Fill(new Rect(x - 4, y, w + 8, lh), Zebra);
             GUI.Label(new Rect(x, y, w * 0.5f, lh), label, Styles.Body);
             Styles.Draw(new Rect(x + w * 0.4f, y, w * 0.6f, lh), value, Styles.Num, Styles.NumD);
             y += lh;
@@ -598,10 +787,11 @@ namespace DamageTracker
             double max = 1;
             for (int k = 1; k < 7; k++) max = Math.Max(max, all[k]);
             var bar = new Rect(x, y + 2, w, lh - 4);
-            Gfx.Fill(bar, new Color(0f, 0f, 0f, 0.3f));
+            Gfx.Fill(bar, new Color(0f, 0f, 0f, 0.35f));
             int type = Names.StatusType[status];
-            var fill = new Rect(x, y + 2, w * (float)(value / max), lh - 4);
+            var fill = new Rect(x, y + 2, Mathf.Max(2f, w * (float)(value / max)), lh - 4);
             if (type >= 0) Gfx.Gradient(fill, type, 0.85f); else Gfx.Fill(fill, new Color(0.5f, 0.5f, 0.5f, 0.6f));
+            Gfx.Rim(bar, new Color(1f, 1f, 1f, 0.08f), 1f);
             GUI.Label(new Rect(x + 6, y, w * 0.5f, lh), Names.Status[status], Styles.Body);
             Styles.Draw(new Rect(x + w * 0.4f, y, w * 0.6f - 6, lh), Fmt.Num(value), Styles.Num, Styles.NumD);
             y += lh;

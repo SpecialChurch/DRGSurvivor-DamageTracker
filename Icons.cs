@@ -122,7 +122,7 @@ namespace DamageTracker
             if (sp == null) return null;
             var tex = sp.texture;
             if (tex == null) return null;
-            var tr = sp.textureRect;
+            var tr = SpriteRect(sp);
             int w = Mathf.RoundToInt(tr.width), h = Mathf.RoundToInt(tr.height);
             if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null;
             float tw = tex.width, th = tex.height;
@@ -145,6 +145,26 @@ namespace DamageTracker
                 RenderTexture.active = prev;
                 RenderTexture.ReleaseTemporary(rt);
             }
+        }
+
+        // Where the sprite sits in its texture. textureRect is missing from some installs' bindings, so each
+        // property is read in its own method and the plain rect is the fallback.
+        private static bool noTextureRect;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Rect TextureRectOf(Sprite sp) => sp.textureRect;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Rect PlainRectOf(Sprite sp) => sp.rect;
+
+        private static Rect SpriteRect(Sprite sp)
+        {
+            if (!noTextureRect)
+            {
+                try { return TextureRectOf(sp); }
+                catch (MissingMethodException) { noTextureRect = true; Plugin.L.LogInfo("Sprite.textureRect is not available here, using Sprite.rect"); }
+            }
+            return PlainRectOf(sp);
         }
 
         // Pure white with the sprite's own alpha. A sprite with an opaque backdrop keeps its brightness instead,

@@ -53,11 +53,14 @@ namespace DamageTracker
         }
 
         // The usual constructor that takes a path is not in this game's interop, so try the alternatives.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Font Route1(string path) => Font.CreateDynamicFontFromOSFont(path, 16);
+
         private static Font Load(string path)
         {
             try
             {
-                var f = Font.CreateDynamicFontFromOSFont(path, 16);
+                var f = Route1(path); // in its own method: a missing method is thrown when the caller is compiled
                 if (f != null) { Plugin.L.LogInfo("Font file route 1 (OS font by path) worked"); return f; }
             }
             catch (Exception e) { Plugin.L.LogInfo("Font file route 1 failed: " + e.Message); }
