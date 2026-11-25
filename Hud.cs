@@ -51,6 +51,8 @@ namespace DamageTracker
             GUI.color = old;
         }
 
+        private static readonly float[] GradientParts = { 0.85f, 0.60f, 0.35f };
+
         // Vertical gradient in the game's report colors: top color fading to the bottom color. The bottom color
         // fills the whole bar and a few translucent layers of the top color, each shorter than the last, are laid
         // over it. The layers overlap, so there are no seams between them at any scale.
@@ -63,8 +65,7 @@ namespace DamageTracker
             Tex(r, Texture2D.whiteTexture);
             top.a = alpha * 0.30f;
             GUI.color = top;
-            float[] part = { 0.85f, 0.60f, 0.35f };
-            for (int i = 0; i < part.Length; i++) Tex(new Rect(r.x, r.y, r.width, r.height * part[i]), Texture2D.whiteTexture);
+            for (int i = 0; i < GradientParts.Length; i++) Tex(new Rect(r.x, r.y, r.width, r.height * GradientParts[i]), Texture2D.whiteTexture);
             GUI.color = old;
         }
 
@@ -280,18 +281,60 @@ namespace DamageTracker
             return s;
         }
 
+        // Passing a C# string to GUI.Label converts it to a game string on every call, and an outlined line is five
+        // calls. The HUD has around 400 of them a frame, so that was hundreds of small allocations per frame and a
+        // good share of the draw time. A GUIContent is converted once and reused: the same text comes back to the
+        // same object, and the table is emptied when it gets large so it cannot grow over a long run.
+        private static readonly Dictionary<string, GUIContent> Content = new();
+        private static string lastText;
+        private static GUIContent lastContent;
+        private static bool contentBroken;
+
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void LabelC(Rect r, GUIContent c, GUIStyle s) => GUI.Label(r, c, s);
+        [MethodImpl(MethodImplOptions.NoInlining)] private static GUIContent NewContent(string t) => new GUIContent(t);
+
+        private static GUIContent ContentFor(string text)
+        {
+            if (contentBroken) return null;
+            if (ReferenceEquals(text, lastText)) return lastContent;
+            if (!Content.TryGetValue(text, out var c))
+            {
+                if (Content.Count >= 600) Content.Clear();
+                try { c = NewContent(text); }
+                catch (MissingMethodException) { contentBroken = true; return null; }
+                Content[text] = c;
+            }
+            lastText = text;
+            lastContent = c;
+            return c;
+        }
+
+        private static void Lbl(Rect r, string text, GUIContent c, GUIStyle s)
+        {
+            if (c != null && !contentBroken)
+            {
+                try { LabelC(r, c, s); return; }
+                catch (MissingMethodException) { contentBroken = true; Plugin.L.LogWarning("GUI.Label with GUIContent is not available in this install, using strings"); }
+            }
+            GUI.Label(r, text, s);
+        }
+
         public void Draw(Rect r, string text, GUIStyle main, GUIStyle dark)
         {
-            if (Effect == 1) GUI.Label(new Rect(r.x + Thick, r.y + Thick, r.width, r.height), text, dark);
+            if (string.IsNullOrEmpty(text)) return;
+            long t0 = Perf.T();
+            var c = ContentFor(text);
+            if (Effect == 1) Lbl(new Rect(r.x + Thick, r.y + Thick, r.width, r.height), text, c, dark);
             else if (Effect == 2)
             {
                 float t = Thick;
-                GUI.Label(new Rect(r.x - t, r.y - t, r.width, r.height), text, dark);
-                GUI.Label(new Rect(r.x + t, r.y - t, r.width, r.height), text, dark);
-                GUI.Label(new Rect(r.x - t, r.y + t, r.width, r.height), text, dark);
-                GUI.Label(new Rect(r.x + t, r.y + t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x - t, r.y - t, r.width, r.height), text, c, dark);
+                Lbl(new Rect(r.x + t, r.y - t, r.width, r.height), text, c, dark);
+                Lbl(new Rect(r.x - t, r.y + t, r.width, r.height), text, c, dark);
+                Lbl(new Rect(r.x + t, r.y + t, r.width, r.height), text, c, dark);
             }
-            GUI.Label(r, text, main);
+            Lbl(r, text, c, main);
+            Perf.Sub(Sec.HudText, t0);
         }
     }
 

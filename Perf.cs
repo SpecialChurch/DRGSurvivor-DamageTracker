@@ -15,7 +15,7 @@ using EGameState = GameController.EGameState;
 
 namespace DamageTracker
 {
-    internal enum Sec { Tick, Damage, Status, Roll, Weapon, Melee, ZoneTick, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, Count }
+    internal enum Sec { Tick, Damage, Status, Roll, Weapon, Melee, ZoneTick, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, HudText, Count }
 
     internal static class Perf
     {
@@ -46,6 +46,18 @@ namespace DamageTracker
                 slow++;
                 Plugin.L.LogInfo("SLOW " + s + " " + (d * Ms).ToString("0.0") + " ms, state " + Tracker.State + ", t=" + Tracker.Clock.ToString("0.0") + Recent());
             }
+        }
+
+        // For a part of something already timed (the text inside the HUD draw). Counted in the report but not
+        // added to the frame total again.
+        public static void Sub(Sec s, long start)
+        {
+            if (start == 0) return;
+            long d = Stopwatch.GetTimestamp() - start;
+            int i = (int)s;
+            Calls[i]++;
+            Sum[i] += d;
+            if (d > Max[i]) Max[i] = d;
         }
 
         // What the mod did last, so a slow frame can be matched to a run start, an icon search and so on.
