@@ -1,0 +1,163 @@
+// Author: Turtle-12
+// One small JSON file per finished run. Stored under the game's persistent data folder, in its own
+// subfolder, so it stays out of the Steam cloud save folder. The game's own run history is in
+// binary save slots, so these files sit beside it rather than inside it.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using UnityEngine;
+
+namespace DamageTracker
+{
+    internal static class History
+    {
+        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        private static string Dir => Path.Combine(Application.persistentDataPath, "DamageTracker", "runs");
+
+        public static void Save(Run r)
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(Path.Combine(Dir, "run-" + r.Id + ".json"), Write(r));
+                var files = Directory.GetFiles(Dir, "run-*.json");
+                Array.Sort(files, StringComparer.Ordinal);
+                for (int i = 0; i < files.Length - Settings.KeepRuns.Value; i++) File.Delete(files[i]);
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Could not save run: " + e.Message); }
+        }
+
+        // Newest first.
+        public static List<Run> LoadAll()
+        {
+            var list = new List<Run>();
+            try
+            {
+                if (Directory.Exists(Dir))
+                {
+                    var files = Directory.GetFiles(Dir, "run-*.json");
+                    Array.Sort(files, StringComparer.Ordinal);
+                    for (int i = files.Length - 1; i >= 0; i--)
+                    {
+                        try { list.Add(Read(File.ReadAllText(files[i]))); }
+                        catch (Exception e) { Plugin.L.LogWarning("Skipped " + Path.GetFileName(files[i]) + ": " + e.Message); }
+                    }
+                }
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Could not list runs: " + e.Message); }
+            var last = Tracker.Last;
+            if (last != null && !list.Exists(x => x.Id == last.Id)) list.Insert(0, last);
+            return list;
+        }
+
+        private static string Write(Run r)
+        {
+            var sb = new StringBuilder(8192);
+            sb.Append("{\"v\":1,\"id\":\"").Append(r.Id).Append("\",\"start\":\"").Append(r.Start.ToString("o", Inv)).Append('"');
+            sb.Append(",\"dur\":").Append(r.Duration.ToString("0.0", Inv)).Append(",\"total\":").Append(r.Total.ToString("0", Inv));
+            sb.Append(",\"threat\":").Append(r.MaxThreat).Append(",\"rolls\":").Append(r.Rolls).Append(",\"crits\":").Append(r.Crits).Append(",\"supers\":").Append(r.Supers).Append(",\"chs\":").Append(r.ChanceSum.ToString("0.###", Inv));
+            sb.Append(",\"stat\":"); Arr(sb, r.StatusGlobal);
+            sb.Append(",\"sources\":[");
+            for (int i = 0; i < r.Sources.Count; i++)
+            {
+                var s = r.Sources[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"n\":\"").Append(Esc(s.Name)).Append("\",\"k\":").Append((int)s.Kind).Append(",\"c\":\"#").Append(ColorUtility.ToHtmlStringRGB(s.Color)).Append('"');
+                sb.Append(",\"t\":").Append(s.Total.ToString("0", Inv)).Append(",\"d\":").Append(s.Dps.ToString("0.0", Inv));
+                sb.Append(",\"h\":").Append(s.Hits).Append(",\"cr\":").Append(s.Crits).Append(",\"su\":").Append(s.Supers);
+                sb.Append(",\"sk\":").Append(s.Stacks.ToString("0", Inv)).Append(",\"st\":"); Arr(sb, s.Status); sb.Append('}');
+            }
+            sb.Append("],\"samples\":[");
+            for (int i = 0; i < r.Samples.Count; i++)
+            {
+                var s = r.Samples[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"t\":").Append(s.T.ToString("0.0", Inv)).Append(",\"dp\":").Append(s.Depth).Append(",\"th\":").Append(s.Threat);
+                sb.Append(",\"c\":"); Arr(sb, s.Cum); sb.Append(",\"s\":"); Arr(sb, s.Stat); sb.Append('}');
+            }
+            sb.Append("],\"events\":[");
+            for (int i = 0; i < r.Events.Count; i++)
+            {
+                var e = r.Events[i];
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"t\":").Append(e.T.ToString("0.0", Inv)).Append(",\"k\":\"").Append(Esc(e.Kind)).Append("\",\"x\":\"").Append(Esc(e.Text)).Append("\"}");
+            }
+            return sb.Append("]}").ToString();
+        }
+
+        private static void Arr(StringBuilder sb, double[] a)
+        {
+            sb.Append('[');
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(a[i].ToString("0", Inv));
+            }
+            sb.Append(']');
+        }
+
+        private static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+        private static Run Read(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var e = doc.RootElement;
+            var r = new Run
+            {
+                Id = e.GetProperty("id").GetString(),
+                Start = DateTime.Parse(e.GetProperty("start").GetString(), Inv, DateTimeStyles.RoundtripKind),
+                Duration = (float)e.GetProperty("dur").GetDouble(),
+                Total = e.GetProperty("total").GetDouble(),
+                MaxThreat = e.GetProperty("threat").GetInt32(),
+                Rolls = e.GetProperty("rolls").GetInt64(),
+                Crits = e.GetProperty("crits").GetInt64(),
+                Supers = e.GetProperty("supers").GetInt64()
+            };
+            if (e.TryGetProperty("chs", out var chs)) r.ChanceSum = chs.GetDouble();
+            Fill(e.GetProperty("stat"), r.StatusGlobal);
+            foreach (var s in e.GetProperty("sources").EnumerateArray())
+            {
+                ColorUtility.TryParseHtmlString(s.GetProperty("c").GetString(), out var col);
+                var rec = new SourceRec
+                {
+                    Name = s.GetProperty("n").GetString(), Kind = (Kind)s.GetProperty("k").GetInt32(), Color = col, Type = Names.TypeFromColor(col),
+                    Total = s.GetProperty("t").GetDouble(), Dps = s.GetProperty("d").GetDouble(),
+                    Hits = s.GetProperty("h").GetInt64(), Crits = s.GetProperty("cr").GetInt64(), Supers = s.GetProperty("su").GetInt64(),
+                    Stacks = s.GetProperty("sk").GetDouble()
+                };
+                Fill(s.GetProperty("st"), rec.Status);
+                r.Sources.Add(rec);
+            }
+            foreach (var s in e.GetProperty("samples").EnumerateArray())
+            {
+                var c = s.GetProperty("c");
+                var smp = new Sample
+                {
+                    T = (float)s.GetProperty("t").GetDouble(), Depth = s.GetProperty("dp").GetInt32(), Threat = s.GetProperty("th").GetInt32(),
+                    Cum = new double[c.GetArrayLength()], Stat = new double[7]
+                };
+                Fill(c, smp.Cum);
+                Fill(s.GetProperty("s"), smp.Stat);
+                r.Samples.Add(smp);
+            }
+            foreach (var v in e.GetProperty("events").EnumerateArray())
+                r.Events.Add(new Ev { T = (float)v.GetProperty("t").GetDouble(), Kind = v.GetProperty("k").GetString(), Text = v.GetProperty("x").GetString() });
+            return r;
+        }
+
+        private static void Fill(JsonElement a, double[] into)
+        {
+            int i = 0;
+            foreach (var v in a.EnumerateArray())
+            {
+                if (i >= into.Length) break;
+                into[i++] = v.GetDouble();
+            }
+        }
+    }
+}

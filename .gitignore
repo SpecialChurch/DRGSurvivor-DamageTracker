@@ -1,0 +1,7 @@
+bin/
+obj/
+package/
+.vs/
+*.user
+*.zip
+build-log.txt

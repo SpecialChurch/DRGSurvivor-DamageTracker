@@ -1,0 +1,331 @@
+// Author: Turtle-12
+// In run HUD. Rows are rebuilt four times a second; every frame only draws cached strings.
+
+using System.Collections.Generic;
+using UnityEngine;
+using EGameState = GameController.EGameState;
+
+namespace DamageTracker
+{
+    internal static class Gfx
+    {
+        private static readonly Texture2D[] Grad = new Texture2D[6];
+
+        public static void Fill(Rect r, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = old;
+        }
+
+        // Vertical gradient in the game's report colors: top color fading to the bottom color.
+        public static void Gradient(Rect r, int type, float alpha)
+        {
+            var old = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            GUI.DrawTexture(r, GradientTexture(type));
+            GUI.color = old;
+        }
+
+        private static Texture2D GradientTexture(int t)
+        {
+            var tex = Grad[t];
+            if (tex != null) return tex;
+            tex = new Texture2D(1, 32, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.hideFlags = HideFlags.HideAndDontSave;
+            for (int i = 0; i < 32; i++) tex.SetPixel(0, i, Color.Lerp(Names.DamageColor[t], Names.DamageTop[t], i / 31f)); // row 0 is the bottom
+            tex.Apply();
+            Grad[t] = tex;
+            return tex;
+        }
+
+        public static void Rim(Rect r, Color c, float w)
+        {
+            Fill(new Rect(r.x, r.y, r.width, w), c);
+            Fill(new Rect(r.x, r.yMax - w, r.width, w), c);
+            Fill(new Rect(r.x, r.y, w, r.height), c);
+            Fill(new Rect(r.xMax - w, r.y, w, r.height), c);
+        }
+
+        public static void Line(Vector2 a, Vector2 b, Color c, float w)
+        {
+            var d = b - a;
+            float len = d.magnitude;
+            if (len < 0.01f) return;
+            var saved = GUI.matrix;
+            GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, a);
+            Fill(new Rect(a.x, a.y - w * 0.5f, len, w), c);
+            GUI.matrix = saved;
+        }
+    }
+
+    internal sealed class TextStyles
+    {
+        public GUIStyle Body, BodyD, Num, NumD, Head, HeadD, ColL, ColLD, ColR, ColRD, HeadK, Cen, CenK, Big, BigD;
+        public int Effect, Thick;
+        public Color BodyC, NumC, HeadC;
+        private string key = "";
+        private float retryAt;
+
+        public bool Dirty()
+        {
+            if (Fonts.HasMissing && Time.unscaledTime >= retryAt)
+            {
+                retryAt = Time.unscaledTime + 10f;
+                Fonts.RetryMissing();
+            }
+            var s = Fonts.Version + Settings.BodyFont.Value + Settings.NumberFont.Value + Settings.HeaderFont.Value + Settings.BodySize.Value + "," +
+                    Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value + Settings.NumberColor.Value + Settings.HeaderColor.Value;
+            if (s == key && Body != null) return false;
+            key = s;
+            return true;
+        }
+
+        public void Build()
+        {
+            Effect = Settings.TextEffect.Value == "Shadow" ? 1 : Settings.TextEffect.Value == "Outline" ? 2 : 0;
+            Thick = Settings.EffectThickness.Value;
+            BodyC = Settings.Parse(Settings.BodyColor, Color.white);
+            NumC = Settings.Parse(Settings.NumberColor, new Color(1f, 0.88f, 0.54f));
+            HeadC = Settings.Parse(Settings.HeaderColor, new Color(1f, 0.69f, 0f));
+            var body = Fonts.Get(Settings.BodyFont.Value);
+            var num = Fonts.Get(Settings.NumberFont.Value);
+            var head = Fonts.Get(Settings.HeaderFont.Value);
+            int small = Mathf.Max(8, Settings.NumberSize.Value * 4 / 5);
+            Body = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, BodyC);
+            BodyD = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, Color.black);
+            Num = Make(num, Settings.NumberSize.Value, TextAnchor.MiddleRight, NumC);
+            NumD = Make(num, Settings.NumberSize.Value, TextAnchor.MiddleRight, Color.black);
+            Head = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, HeadC);
+            HeadD = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, Color.black);
+            var dark = new Color(0.10f, 0.07f, 0.02f);
+            HeadK = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, dark);
+            Cen = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, HeadC);
+            CenK = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, dark);
+            Big = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, BodyC);
+            BigD = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, Color.black);
+            ColL = Make(num, small, TextAnchor.MiddleLeft, HeadC);
+            ColLD = Make(num, small, TextAnchor.MiddleLeft, Color.black);
+            ColR = Make(num, small, TextAnchor.MiddleRight, HeadC);
+            ColRD = Make(num, small, TextAnchor.MiddleRight, Color.black);
+        }
+
+        private static GUIStyle Make(Font f, int size, TextAnchor a, Color c)
+        {
+            var s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = false, clipping = TextClipping.Clip };
+            if (f != null) s.font = f;
+            s.normal.textColor = c;
+            return s;
+        }
+
+        public void Draw(Rect r, string text, GUIStyle main, GUIStyle dark)
+        {
+            if (Effect == 1) GUI.Label(new Rect(r.x + Thick, r.y + Thick, r.width, r.height), text, dark);
+            else if (Effect == 2)
+            {
+                float t = Thick;
+                GUI.Label(new Rect(r.x - t, r.y - t, r.width, r.height), text, dark);
+                GUI.Label(new Rect(r.x + t, r.y - t, r.width, r.height), text, dark);
+                GUI.Label(new Rect(r.x - t, r.y + t, r.width, r.height), text, dark);
+                GUI.Label(new Rect(r.x + t, r.y + t, r.width, r.height), text, dark);
+            }
+            GUI.Label(r, text, main);
+        }
+    }
+
+    internal static class Hud
+    {
+        private struct Row { public string Name, Total, Dps, Pct, Crit; public float Fill; public Color Col; public int Type; public Icon Icon; }
+        private struct StatRow { public string Name, Stacks, Rate; public float[] Seg; }
+
+        private static readonly Row[] Rows = new Row[24];
+        private static readonly StatRow[] SRows = new StatRow[12];
+        private static readonly List<SourceRec> Sorted = new();
+        private static readonly TextStyles Styles = new();
+        private static int nRows, nStat;
+        private static string title = "", sub = "", statLine = "";
+        private static float nextBuild;
+
+        public static void OnGUI()
+        {
+            if (!Settings.Enabled.Value || Tracker.Run == null || Tracker.State != EGameState.CORE) return;
+            if (Event.current.type != EventType.Repaint) return;
+            if (Settings.HideWhenPaused.Value && Time.timeScale <= 0f) return;
+            if (Time.unscaledTime >= nextBuild)
+            {
+                nextBuild = Time.unscaledTime + 0.25f;
+                Rebuild();
+            }
+            Draw();
+        }
+
+        private static void Rebuild()
+        {
+            if (Styles.Dirty()) Styles.Build();
+            Tracker.Refresh();
+            var run = Tracker.Run;
+            Sorted.Clear();
+            bool byDps = Settings.SortBy.Value == "DPS";
+            double total = run.Total, top = 0;
+            float min = Settings.MinPercent.Value;
+            foreach (var s in run.Sources)
+            {
+                if (s.Total <= 0 || (total > 0 && s.Total / total * 100 < min)) continue;
+                double key = byDps ? s.Dps : s.Total;
+                int i = Sorted.Count;
+                Sorted.Add(s);
+                while (i > 0 && (byDps ? Sorted[i - 1].Dps : Sorted[i - 1].Total) < key) { Sorted[i] = Sorted[i - 1]; i--; }
+                Sorted[i] = s;
+            }
+            nRows = Mathf.Min(Sorted.Count, Mathf.Min(Settings.MaxRows.Value, Rows.Length));
+            bool share = Settings.BarBasis.Value == "Share of total";
+            if (nRows > 0) top = byDps ? Sorted[0].Dps : Sorted[0].Total;
+            for (int i = 0; i < nRows; i++)
+            {
+                var s = Sorted[i];
+                double v = byDps ? s.Dps : s.Total;
+                double pct = total > 0 ? s.Total / total * 100 : 0;
+                Rows[i] = new Row
+                {
+                    Name = s.Name, Col = s.Color, Type = s.Type, Icon = IconFor(s), Total = Fmt.Num(s.Total), Dps = Fmt.Num(s.Dps), Pct = Fmt.Pct(pct),
+                    Fill = share ? (float)(pct / 100) : top > 0 ? (float)(v / top) : 0,
+                    Crit = s.Kind == Kind.Weapon && s.Hits > 0 ? Fmt.Pct(s.Crits * 100.0 / s.Hits) + (s.Supers > 0 ? " (" + Fmt.Pct(s.Supers * 100.0 / s.Hits) + ")" : "") : ""
+                };
+            }
+            float clock = Mathf.Max(1f, Tracker.Clock);
+            title = "DAMAGE";
+            sub = Fmt.Num(total) + " total   " + Fmt.Num(total / clock) + " dps";
+            statLine = run.Rolls > 0
+                ? "Crit " + Fmt.Pct(run.Crits * 100.0 / run.Rolls) + " (base chance " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ")   Super " + Fmt.Pct(run.Supers * 100.0 / run.Rolls)
+                : "";
+            BuildStatus(run);
+        }
+
+        // Damage over time rows get their damage type icon, everything else its own icon if the game gave one.
+        public static Icon IconFor(SourceRec s) => s.Kind == Kind.Dot ? Icons.Type(s.Type) : Icons.ByName(s.Name);
+
+        private static void BuildStatus(Run run)
+        {
+            nStat = 0;
+            if (!Settings.ShowStatus.Value) return;
+            var list = new List<SourceRec>();
+            foreach (var s in run.Sources) if (s.Stacks > 0) list.Add(s);
+            list.Sort((a, b) => b.StackRate.CompareTo(a.StackRate));
+            nStat = Mathf.Min(list.Count, Mathf.Min(Settings.StatusRows.Value, SRows.Length));
+            double top = nStat > 0 && list[0].StackRate > 0 ? list[0].StackRate : 1;
+            for (int i = 0; i < nStat; i++)
+            {
+                var s = list[i];
+                double known = 0;
+                for (int k = 1; k < 7; k++) known += s.Status[k];
+                double denom = System.Math.Max(s.Stacks, known), len = System.Math.Min(1.0, s.StackRate / top);
+                var seg = new float[7];
+                for (int k = 1; k < 7; k++) seg[k] = (float)(s.Status[k] / denom * len);
+                seg[0] = (float)(System.Math.Max(0, s.Stacks - known) / denom * len); // applications we could not type
+                SRows[i] = new StatRow { Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Seg = seg };
+            }
+        }
+
+        private static void Draw()
+        {
+            var st = Styles;
+            float sc = Settings.Scale.Value;
+            float w = Settings.PanelWidth.Value, bh = Settings.BarHeight.Value, gap = Settings.RowGap.Value;
+            float hh = Settings.HeaderSize.Value + 8, ch = Settings.NumberSize.Value * 0.8f + 8;
+            bool head = Settings.ShowHeader.Value;
+            float x = Mathf.Min(Screen.width * Settings.AnchorX.Value / sc, Screen.width / sc - w);
+            float y = Screen.height * Settings.AnchorY.Value / sc;
+
+            var saved = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(sc, sc, 1f));
+
+            float h = hh + (Settings.ShowSummary.Value ? bh * 0.8f : 0) + (head ? ch : 0) + nRows * (bh + gap) + 4;
+            if (nStat > 0) h += hh + (head ? ch : 0) + nStat * (bh + gap) + 4;
+            Gfx.Fill(new Rect(x - 4, y - 2, w + 8, h + 4), new Color(0f, 0f, 0f, Settings.BackgroundOpacity.Value));
+
+            st.Draw(new Rect(x + 4, y, w * 0.4f, hh), title, st.Head, st.HeadD);
+            st.Draw(new Rect(x + w * 0.3f, y, w * 0.7f - 4, hh), sub, st.Num, st.NumD);
+            y += hh;
+            if (Settings.ShowSummary.Value)
+            {
+                st.Draw(new Rect(x + 4, y, w - 8, bh * 0.8f), statLine, st.Body, st.BodyD);
+                y += bh * 0.8f;
+            }
+
+            float cTotal = Settings.ShowTotal.Value ? 70 : 0, cDps = Settings.ShowDps.Value ? 62 : 0;
+            float cPct = Settings.ShowPercent.Value ? 44 : 0, cCrit = Settings.ShowCrit.Value ? 78 : 0;
+            float sTotal = Settings.ShowStatusTotal.Value ? 66 : 0, sRate = Settings.ShowStatusRate.Value ? 66 : 0;
+            if (head)
+            {
+                float right = x + w - 4;
+                if (cCrit > 0) { st.Draw(new Rect(right - cCrit, y, cCrit, ch), "CRIT", st.ColR, st.ColRD); right -= cCrit; }
+                if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, ch), "SHARE", st.ColR, st.ColRD); right -= cPct; }
+                if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, ch), "TOTAL", st.ColR, st.ColRD); right -= cTotal; }
+                if (cDps > 0) { st.Draw(new Rect(right - cDps, y, cDps, ch), "DPS", st.ColR, st.ColRD); right -= cDps; }
+                st.Draw(new Rect(x + 6, y, right - x - 8, ch), "SOURCE", st.ColL, st.ColLD);
+                y += ch;
+            }
+            for (int i = 0; i < nRows; i++)
+            {
+                var r = Rows[i];
+                Gfx.Fill(new Rect(x, y, w, bh), new Color(0f, 0f, 0f, 0.25f));
+                var bar = new Rect(x, y, w * Mathf.Clamp01(r.Fill), bh);
+                if (r.Type >= 0) Gfx.Gradient(bar, r.Type, 0.85f);
+                else { var c = r.Col; c.a = 0.7f; Gfx.Fill(bar, c); }
+                float right = x + w - 4;
+                if (cCrit > 0) { st.Draw(new Rect(right - cCrit, y, cCrit, bh), r.Crit, st.Num, st.NumD); right -= cCrit; }
+                if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, bh), r.Pct, st.Num, st.NumD); right -= cPct; }
+                if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, bh), r.Total, st.Num, st.NumD); right -= cTotal; }
+                if (cDps > 0) { st.Draw(new Rect(right - cDps, y, cDps, bh), r.Dps, st.Num, st.NumD); right -= cDps; }
+                float nx = x + 6;
+                if (r.Icon != null && Settings.ShowIcons.Value)
+                {
+                    Icons.Draw(new Rect(x + 3, y + 2, bh - 4, bh - 4), r.Icon);
+                    nx += bh - 2;
+                }
+                st.Draw(new Rect(nx, y, right - nx - 2, bh), r.Name, st.Body, st.BodyD);
+                y += bh + gap;
+            }
+
+            if (nStat > 0)
+            {
+                y += 4;
+                st.Draw(new Rect(x + 4, y, w * 0.5f, hh), "STATUS", st.Head, st.HeadD);
+                y += hh;
+                if (head)
+                {
+                    float rr = x + w - 4;
+                    if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, ch), "TOTAL", st.ColR, st.ColRD); rr -= sTotal; }
+                    if (sRate > 0) { st.Draw(new Rect(rr - sRate, y, sRate, ch), "APS", st.ColR, st.ColRD); rr -= sRate; }
+                    st.Draw(new Rect(x + 6, y, rr - x - 8, ch), "WEAPON", st.ColL, st.ColLD);
+                    y += ch;
+                }
+                for (int i = 0; i < nStat; i++)
+                {
+                    var r = SRows[i];
+                    Gfx.Fill(new Rect(x, y, w, bh), new Color(0f, 0f, 0f, 0.25f));
+                    float sx = x;
+                    for (int k = 0; k < 7; k++)
+                    {
+                        float sw = w * r.Seg[k];
+                        if (sw < 0.5f) continue;
+                        var seg = new Rect(sx, y, sw, bh);
+                        int type = Names.StatusType[k];
+                        if (type >= 0) Gfx.Gradient(seg, type, 0.85f);
+                        else { var c = Names.StatusColor[0]; c.a = 0.6f; Gfx.Fill(seg, c); }
+                        if (sx > x) Gfx.Fill(new Rect(sx, y, 1, bh), new Color(0f, 0f, 0f, 0.6f));
+                        sx += sw;
+                    }
+                    float rr = x + w - 4;
+                    if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, bh), r.Stacks, st.Num, st.NumD); rr -= sTotal; }
+                    if (sRate > 0) { st.Draw(new Rect(rr - sRate, y, sRate, bh), r.Rate, st.Num, st.NumD); rr -= sRate; }
+                    st.Draw(new Rect(x + 6, y, rr - x - 8, bh), r.Name, st.Body, st.BodyD);
+                    y += bh + gap;
+                }
+            }
+            GUI.matrix = saved;
+        }
+    }
+}

@@ -1,0 +1,169 @@
+// Author: Turtle-12
+// Plain data shared by the live tracker, the HUD, the review panel and the history files.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using UnityEngine;
+
+namespace DamageTracker
+{
+    internal enum Kind { Weapon = 0, Dot = 1, Hazard = 2, Untracked = 3, Direct = 4, Artifact = 5 }
+
+    internal sealed class SourceRec
+    {
+        public string Name;
+        public Kind Kind;
+        public Color Color;
+        public int Type = -1;   // damage type index while live, -1 when not a typed source
+        public double Total, Dps;
+        public float First;
+        public long Hits, Crits, Supers;
+        public double[] Status = new double[7]; // our per type split of this weapon's applications
+        public double Stacks, StackRate;        // the game's exact totals for this weapon
+
+        // live only
+        public List<WeaponHandler> Live;
+        public double DeadTotal, DeadStacks;
+        public float DeadTime;
+    }
+
+    internal sealed class Sample
+    {
+        public float T;
+        public int Depth, Threat;
+        public double[] Cum;   // cumulative damage per source index at this time
+        public double[] Stat;  // cumulative status applications per type
+    }
+
+    internal sealed class Ev
+    {
+        public float T;
+        public string Kind, Text;
+    }
+
+    internal sealed class Run
+    {
+        public string Id;
+        public DateTime Start;
+        public float Duration;
+        public double Total;
+        public int MaxThreat;
+        public long Rolls, Crits, Supers;
+        public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
+        public double[] StatusGlobal = new double[7];
+        public List<SourceRec> Sources = new();
+        public List<Sample> Samples = new();
+        public List<Ev> Events = new();
+    }
+
+    internal static class Names
+    {
+        public static readonly string[] Damage = { "Kinetic", "Cryo", "Fire", "Acid", "Plasma", "Electrical" };
+        public static readonly Color[] DamageColor =
+        {
+            C(0xFFE683), C(0x96EAF6), C(0xFB9600), C(0x7DE900), C(0xD366FD), C(0x09AFF4)
+        };
+        // Sampled from the game's damage report text: each type fades from this top color to the line color above.
+        public static readonly Color[] DamageTop =
+        {
+            C(0xFFF4B1), C(0x92F7E9), C(0xFECE00), C(0xBEF700), C(0xE091FE), C(0x03E2FC)
+        };
+
+        private static Color C(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
+        public static readonly string[] Status = { "None", "Slow", "Stun", "Burn", "Electrocute", "Corrode", "Frozen" };
+        // Each status uses the gradient of the damage type it belongs to (-1 = unknown, flat gray).
+        public static readonly int[] StatusType = { -1, 1, 0, 2, 5, 3, 1 };
+        public static readonly Color[] StatusColor =
+        {
+            Color.gray, DamageColor[1], DamageColor[0], DamageColor[2], DamageColor[5], DamageColor[3], DamageColor[1]
+        };
+        public static readonly string[] Hazard =
+        {
+            "", "", "", "", "Red Vine", "Toxic Fumes", "Hot Rock", "Mutator", "Falling Icicle", ""
+        };
+
+        public static int Dmg(EDamageType t)
+        {
+            switch (t)
+            {
+                case EDamageType.CRYO: return 1;
+                case EDamageType.FIRE: return 2;
+                case EDamageType.ACID: return 3;
+                case EDamageType.PLASMA: return 4;
+                case EDamageType.ELECTRICAL: return 5;
+                default: return 0;
+            }
+        }
+
+        public static int Src(EDamageSource s)
+        {
+            switch (s)
+            {
+                case EDamageSource.PROJECTILE: return 0;
+                case EDamageSource.STATUSEFFECT: return 1;
+                case EDamageSource.EXPLOSION: return 2;
+                case EDamageSource.GROUNDZONE: return 3;
+                case EDamageSource.HB_REDVINE: return 4;
+                case EDamageSource.TOXIC_FUMES: return 5;
+                case EDamageSource.MC_HOTROCK: return 6;
+                case EDamageSource.MUTATOR: return 7;
+                case EDamageSource.GS_FALLINGICICLE: return 8;
+                default: return 9;
+            }
+        }
+
+        // Finds the damage type a saved color belongs to, or -1.
+        public static int TypeFromColor(Color c)
+        {
+            for (int i = 0; i < DamageColor.Length; i++)
+            {
+                var d = DamageColor[i];
+                if (Mathf.Abs(d.r - c.r) < 0.02f && Mathf.Abs(d.g - c.g) < 0.02f && Mathf.Abs(d.b - c.b) < 0.02f) return i;
+            }
+            return -1;
+        }
+
+        public static int Stat(EStatusEffect s)
+        {
+            switch (s)
+            {
+                case EStatusEffect.SLOW: return 1;
+                case EStatusEffect.STUN: return 2;
+                case EStatusEffect.BURN: return 3;
+                case EStatusEffect.ELECTROCUTE: return 4;
+                case EStatusEffect.CORRODE: return 5;
+                case EStatusEffect.FROZEN: return 6;
+                default: return 0;
+            }
+        }
+    }
+
+    internal static class Fmt
+    {
+        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        // Commas below a million, then M, B, T, then scientific notation.
+        public static string Num(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return "0";
+            double a = Math.Abs(v);
+            if (a < 1e6) return v.ToString("N0", Inv);
+            if (a < 1e9) return (v / 1e6).ToString("0.00", Inv) + "M";
+            if (a < 1e12) return (v / 1e9).ToString("0.00", Inv) + "B";
+            if (a < 1e15) return (v / 1e12).ToString("0.00", Inv) + "T";
+            return v.ToString("0.00e+0", Inv);
+        }
+
+        // The exact number with commas, for detail views.
+        public static string Full(double v) => v.ToString("N0", Inv);
+
+        public static string Pct(double v) => v.ToString("0", Inv) + "%";
+
+        public static string Time(float s)
+        {
+            int m = (int)(s / 60f);
+            return m + ":" + ((int)s % 60).ToString("00", Inv);
+        }
+    }
+}

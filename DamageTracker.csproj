@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>DamageTracker</AssemblyName>
+    <RootNamespace>DamageTracker</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- Your r2modman profile BepInEx folder. Override with: dotnet build -p:BepInExDir="D:\path\BepInEx" -->
+    <BepInExDir Condition="'$(BepInExDir)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.ApplicationData))\r2modmanPlus-local\DeepRockGalacticSurvivor\profiles\Default\BepInEx</BepInExDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(BepInExDir)\core\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\core\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- Copy the built DLL straight into the profile plugins folder. -->
+  <Target Name="CopyToProfile" AfterTargets="Build" Condition="'$(CopyToProfile)' != 'false'">
+    <MakeDir Directories="$(BepInExDir)\plugins\DamageTracker" />
+    <Copy SourceFiles="$(OutputPath)DamageTracker.dll" DestinationFolder="$(BepInExDir)\plugins\DamageTracker" />
+  </Target>
+
+</Project>

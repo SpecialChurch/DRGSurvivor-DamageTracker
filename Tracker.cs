@@ -1,0 +1,501 @@
+﻿// Author: Turtle-12
+// Live run state. Everything the Harmony hooks feed lands here. No allocations on the hot paths.
+//
+// Attribution model:
+//   Weapons      read from the game's own WeaponHandler tracked values (same numbers the game shows).
+//   DoT          bucketed per damage type from the damage ledger (source STATUSEFFECT).
+//   Hazards      bucketed per hazard source from the ledger.
+//   Untracked    projectile + explosion + ground zone damage the weapon totals do not explain
+//                (artifacts, class abilities and anything else not hooked yet).
+
+using System;
+using System.Collections.Generic;
+using Assets.Scripts.SkillSystem;
+using UnityEngine;
+using EGameState = GameController.EGameState;
+
+namespace DamageTracker
+{
+    internal static class Tracker
+    {
+        public static Run Run, Last;
+        public static EGameState State = EGameState.SPLASH;
+        public static RunStateManager Rsm;
+        public static float Clock;
+        public static bool RollSuper, Boscoing;
+        public static SourceRec Ctx; // the non weapon source whose code is running right now, if any
+        public static WeaponHandler StatusCtx;
+        public static readonly double[] Pending = new double[7];
+
+        // Counts how often each hook ran, so the log shows which ones never fire in a given run.
+        public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped }
+        public static readonly int[] Hits = new int[16];
+        public static void Hit(Hk h) => Hits[(int)h]++;
+        private static readonly HashSet<string> Logged = new();
+        private static int zoneCredit, projCredit;
+
+        public static void LogOnce(string key, string text)
+        {
+            if (Settings.DebugLog.Value && Logged.Add(key)) Plugin.L.LogInfo(text);
+        }
+
+        private static readonly double[,] Cat = new double[10, 6];
+        private static readonly double[] CatSum = new double[10];
+        private static readonly SourceRec[] Dot = new SourceRec[6], Haz = new SourceRec[10];
+        private static SourceRec untracked;
+        private static readonly SourceRec[] CtxStack = new SourceRec[8];
+        private static readonly Dictionary<string, SourceRec> CtxByName = new();
+        private static readonly Dictionary<IntPtr, SourceRec> ZoneOwner = new(), ProjOwner = new();
+        private static int ctxDepth, meleeCalls;
+        private static double ctxSum;
+        private static int slowLogged;
+        private static readonly Dictionary<string, SourceRec> Weapons = new();
+        private static readonly Dictionary<IntPtr, SourceRec> ByPtr = new();
+        private static WeaponHandler lastWeapon;
+        private static int lastWeaponFrame = -1, depth = -1, calibLogged;
+        private static float nextSample, nextCalib;
+
+        public static void OnState(EGameState s)
+        {
+            State = s;
+            switch (s)
+            {
+                case EGameState.CORE_INTRO:
+                case EGameState.CORE:
+                case EGameState.MUTATOR_RUN_START:
+                    if (Run == null) Start();
+                    break;
+                case EGameState.MENU:
+                case EGameState.ENDSCREEN:
+                    if (Run != null) Finish();
+                    break;
+            }
+        }
+
+        public static void EnsureRun() { if (Run == null) Start(); }
+
+        private static void Start()
+        {
+            Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.Now };
+            Array.Clear(Cat, 0, Cat.Length);
+            Array.Clear(CatSum, 0, CatSum.Length);
+            Array.Clear(Dot, 0, Dot.Length);
+            Array.Clear(Haz, 0, Haz.Length);
+            Array.Clear(Pending, 0, Pending.Length);
+            untracked = null;
+            CtxByName.Clear();
+            ZoneOwner.Clear();
+            ProjOwner.Clear();
+            Ctx = null;
+            ctxDepth = 0;
+            meleeCalls = 0;
+            ctxSum = 0;
+            Weapons.Clear();
+            ByPtr.Clear();
+            Clock = 0f;
+            nextSample = 0f;
+            nextCalib = 30f;
+            depth = -1;
+            calibLogged = 0;
+        }
+
+        private static void Finish()
+        {
+            var r = Run;
+            Run = null;
+            Refresh(r);
+            r.Duration = Clock;
+            if (Settings.DebugLog.Value) LogHooks("Run end hook counts");
+            if (r.Total <= 0 || Clock < 5f) return;
+            Snapshot(r);
+            Last = r;
+            if (Settings.SaveRuns.Value) History.Save(r);
+            Plugin.L.LogInfo("Run finished: " + Fmt.Num(r.Total) + " damage in " + Fmt.Time(Clock));
+        }
+
+        public static void Tick(float dt)
+        {
+            Array.Clear(Pending, 0, 7);
+            var r = Run;
+            if (r == null || State != EGameState.CORE || dt <= 0f) return;
+            Clock += dt;
+            if (Clock >= nextSample)
+            {
+                nextSample = Clock + Settings.SampleSeconds.Value;
+                Snapshot(r);
+            }
+            if (Settings.DebugLog.Value && Clock >= nextCalib)
+            {
+                nextCalib = Clock + 30f;
+                Calibrate(r);
+            }
+        }
+
+        // ---- damage ledger ------------------------------------------------------------------
+
+        public static void Damage(PlayerDamageDoneArgs a)
+        {
+            var r = Run;
+            if (r == null) return;
+            double d = a.Damage;
+            int s = Names.Src(a.DamageSource), t = Names.Dmg(a.DamageType);
+            r.Total += d;
+            Cat[s, t] += d;
+            CatSum[s] += d;
+            if (s == 1) Bump(ref Dot[t], Names.Damage[t] + " DoT", Kind.Dot, t, Names.DamageColor[t], d);
+            else if (s >= 4 && s <= 8) Bump(ref Haz[s], Names.Hazard[s], Kind.Hazard, -1, new Color(0.7f, 0.7f, 0.7f), d);
+            else if (Ctx != null)
+            {
+                Ctx.Total += d;
+                ctxSum += d;
+            }
+        }
+
+        // ---- non weapon sources (melee, artifacts, class artifacts) ---------------------------
+        // The game does not say who dealt damage. A hook enters a source before the game code that deals
+        // it and leaves afterwards, and damage reported in between is credited to that source. Ground
+        // zones and projectiles an artifact creates are remembered so their later damage is too.
+
+        private static SourceRec CtxSource(string name, Kind kind, int type)
+        {
+            if (Run == null) return null;
+            if (!CtxByName.TryGetValue(name, out var s))
+            {
+                s = Add(name, kind, type >= 0 ? Names.DamageColor[type] : new Color(0.7f, 0.6f, 0.85f), type);
+                CtxByName[name] = s;
+                if (Settings.DebugLog.Value) Plugin.L.LogInfo("Source hooked: " + name + " (" + kind + ")");
+            }
+            return s;
+        }
+
+        public static void Enter(SourceRec s)
+        {
+            if (ctxDepth < CtxStack.Length) CtxStack[ctxDepth] = Ctx;
+            ctxDepth++;
+            Ctx = s;
+        }
+
+        public static void Leave()
+        {
+            if (ctxDepth <= 0) return;
+            ctxDepth--;
+            Ctx = ctxDepth < CtxStack.Length ? CtxStack[ctxDepth] : null;
+        }
+
+        public static void EnterMelee() { meleeCalls++; Enter(CtxSource("Default Melee", Kind.Direct, 0)); }
+
+        public static void EnterArtifact(string name, int type) => Enter(CtxSource(name, Kind.Artifact, type));
+
+        public static void OwnZone(GroundZone z)
+        {
+            if (Ctx != null && Ctx.Kind == Kind.Artifact)
+            {
+                ZoneOwner[z.Pointer] = Ctx;
+                LogOnce("zone:" + Ctx.Name, "Ground zone created inside artifact " + Ctx.Name + "; its ticks will be credited to it");
+            }
+        }
+
+        public static void EnterZone(GroundZone z)
+        {
+            SourceRec s = null;
+            if (ZoneOwner.Count > 0 && ZoneOwner.TryGetValue(z.Pointer, out s)) zoneCredit++;
+            Enter(s ?? Ctx);
+        }
+
+        public static void OwnProjectile(Projectile p)
+        {
+            if (Ctx != null && Ctx.Kind == Kind.Artifact)
+            {
+                ProjOwner[p.Pointer] = Ctx;
+                LogOnce("proj:" + Ctx.Name, "Projectile fired inside artifact " + Ctx.Name + "; its hits will be credited to it");
+            }
+        }
+
+        public static void EnterProjectile(Projectile p)
+        {
+            SourceRec s = null;
+            if (ProjOwner.Count > 0 && ProjOwner.TryGetValue(p.Pointer, out s)) projCredit++;
+            Enter(s ?? Ctx);
+        }
+
+        private static IntPtr driverCheckedFor;
+        private static bool driver;
+
+        public static bool IsDriver(Player p)
+        {
+            if (p.Pointer != driverCheckedFor)
+            {
+                driverCheckedFor = p.Pointer;
+                try { driver = p.GetComponent<DriverPlayerMovement>() != null; } catch (Exception) { driver = false; }
+            }
+            return driver;
+        }
+
+        private static void Bump(ref SourceRec slot, string name, Kind kind, int type, Color color, double d)
+        {
+            if (slot == null) slot = Add(name, kind, color, type);
+            slot.Total += d;
+        }
+
+        private static SourceRec Add(string name, Kind kind, Color color, int type = -1)
+        {
+            var s = new SourceRec { Name = name, Kind = kind, Color = color, Type = type, First = Clock };
+            if (kind == Kind.Weapon) s.Live = new List<WeaponHandler>(2);
+            Run.Sources.Add(s);
+            return s;
+        }
+
+        public static void Threat(int level)
+        {
+            var r = Run;
+            if (r != null && level > r.MaxThreat) { r.MaxThreat = level; Event("threat", "Threat " + level); }
+        }
+
+        public static void Event(string kind, string text)
+        {
+            Run?.Events.Add(new Ev { T = Clock, Kind = kind, Text = text });
+        }
+
+        // ---- weapons ------------------------------------------------------------------------
+
+        public static SourceRec Weapon(WeaponHandler h)
+        {
+            var r = Run;
+            if (r == null) return null;
+            if (ByPtr.TryGetValue(h.Pointer, out var s)) return s;
+            try
+            {
+                if (h.EnemyOwner != null) return null;
+                // Everything Bosco shoots is one source, whatever weapon data his chip swapped in.
+                bool bosco = Boscoing || (h.Data != null && h.Data.IsBoscoSkill);
+                string name = bosco ? "Bosco" : (h.Data?.Title ?? "Weapon");
+                if (!Weapons.TryGetValue(name, out s))
+                {
+                    int ty = Names.Dmg(h.DamageType);
+                    s = Add(name, Kind.Weapon, Names.DamageColor[ty], ty);
+                    Weapons[name] = s;
+                    Icons.Remember(name, h.Data?.Icon);
+                    Event("weapon", "New weapon: " + name);
+                }
+                s.Live.Add(h);
+                ByPtr[h.Pointer] = s;
+                return s;
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static void WeaponGone(WeaponHandler h)
+        {
+            if (!ByPtr.TryGetValue(h.Pointer, out var s)) return;
+            try
+            {
+                s.DeadTotal += h.TrackedTotalDamage;
+                s.DeadStacks += h.TrackedStatusEffectStacks;
+                s.DeadTime = Math.Max(s.DeadTime, h.TrackedTime);
+            }
+            catch (Exception) { }
+            s.Live.Remove(h);
+            ByPtr.Remove(h.Pointer);
+        }
+
+        public static void WeaponRoll(WeaponHandler h, bool crit)
+        {
+            var s = Weapon(h);
+            if (s == null) return;
+            s.Hits++;
+            if (crit) { s.Crits++; if (RollSuper) s.Supers++; }
+        }
+
+        public static void Roll(bool crit, float chance, double critDamage, double result)
+        {
+            var r = Run;
+            if (r == null) return;
+            r.Rolls++;
+            r.ChanceSum += chance;
+            RollSuper = false;
+            if (!crit) return;
+            r.Crits++;
+            if (chance > 1f && result > critDamage * 1.0001)
+            {
+                RollSuper = true;
+                r.Supers++;
+            }
+            if (Settings.DebugLog.Value && chance > 1f && calibLogged < 6)
+            {
+                calibLogged++;
+                Plugin.L.LogInfo("GetIsCrit sample chance=" + chance + " in=" + critDamage + " out=" + result + " super=" + RollSuper);
+            }
+        }
+
+        // ---- status effects -----------------------------------------------------------------
+
+        public static void StatusApplied(int type, int stacks)
+        {
+            var r = Run;
+            if (r == null || type == 0) return;
+            if (type == 1 || type == 6)
+            {
+                // Slow and frozen report huge raw numbers, so count each application once.
+                if (slowLogged < 6 && Settings.DebugLog.Value) { slowLogged++; Plugin.L.LogInfo("Status " + Names.Status[type] + " raw=" + stacks); }
+                stacks = 1;
+            }
+            r.StatusGlobal[type] += stacks;
+            SourceRec s;
+            if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s))
+                s.Status[type] += stacks;
+            else if (Ctx != null)
+                Ctx.Status[type] += stacks;
+            else if (lastWeapon != null && lastWeaponFrame == Time.frameCount && ByPtr.TryGetValue(lastWeapon.Pointer, out s))
+                s.Status[type] += stacks;
+            else
+                Pending[type] += stacks;
+        }
+
+        public static void WeaponStatus(WeaponHandler h)
+        {
+            var s = Weapon(h);
+            if (s == null) return;
+            lastWeapon = h;
+            lastWeaponFrame = Time.frameCount;
+            for (int i = 1; i < 7; i++)
+            {
+                if (Pending[i] > 0) { s.Status[i] += Pending[i]; Pending[i] = 0; }
+            }
+        }
+
+        // ---- refresh and snapshots ------------------------------------------------------------
+
+        public static void Refresh() { if (Run != null) Refresh(Run); }
+
+        private static void Refresh(Run r)
+        {
+            double weaponSum = 0;
+            for (int i = 0; i < r.Sources.Count; i++)
+            {
+                var s = r.Sources[i];
+                if (s.Kind == Kind.Weapon)
+                {
+                    double t = s.DeadTotal, d = 0, st = s.DeadStacks;
+                    float time = s.DeadTime;
+                    for (int j = 0; j < s.Live.Count; j++)
+                    {
+                        try
+                        {
+                            var h = s.Live[j];
+                            t += h.TrackedTotalDamage;
+                            d += h.TrackedDPS;
+                            st += h.TrackedStatusEffectStacks;
+                            time = Math.Max(time, h.TrackedTime);
+                        }
+                        catch (Exception) { }
+                    }
+                    if (s.Live.Count > 0 && r == Run)
+                    {
+                        // An overclock can change the damage type. Same source, new color, noted on the timeline.
+                        try
+                        {
+                            int ty = Names.Dmg(s.Live[0].DamageType);
+                            if (ty != s.Type)
+                            {
+                                if (s.Type >= 0) Event("damagetype", s.Name + ": " + Names.Damage[s.Type] + " to " + Names.Damage[ty]);
+                                s.Type = ty;
+                                s.Color = Names.DamageColor[ty];
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                    s.Total = t;
+                    s.Dps = d;
+                    s.Stacks = st;
+                    s.StackRate = time > 1f ? st / time : 0;
+                    weaponSum += t;
+                }
+                else if (s.Kind != Kind.Untracked)
+                {
+                    float age = Math.Max(1f, Clock - s.First);
+                    s.Dps = s.Total / age;
+                    if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct)
+                    {
+                        double known = 0;
+                        for (int k = 1; k < 7; k++) known += s.Status[k];
+                        s.Stacks = known;
+                        s.StackRate = known / age;
+                    }
+                }
+            }
+
+            double rest = CatSum[0] + CatSum[2] + CatSum[3] - weaponSum - ctxSum;
+            if (rest > 1)
+            {
+                if (untracked == null) untracked = Add("Other sources", Kind.Untracked, new Color(0.65f, 0.55f, 0.8f));
+                untracked.Total = rest;
+                untracked.Dps = rest / Math.Max(1f, Clock - untracked.First);
+            }
+        }
+
+        private static void Snapshot(Run r)
+        {
+            Refresh(r);
+            int d = 0;
+            try { if (Rsm != null) d = Rsm.CurrentStageIndex; } catch (Exception) { }
+            if (d != depth)
+            {
+                depth = d;
+                Event("stage", "Stage " + (d + 1));
+            }
+            var cum = new double[r.Sources.Count];
+            for (int i = 0; i < cum.Length; i++) cum[i] = r.Sources[i].Total;
+            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = r.MaxThreat, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
+        }
+
+        public static int Depth => depth;
+
+        private static void Calibrate(Run r)
+        {
+            Refresh(r);
+            var sb = new System.Text.StringBuilder("Calibration t=").Append(Clock.ToString("0")).Append(" total=").Append(Fmt.Num(r.Total));
+            sb.Append(" proj=").Append(Fmt.Num(CatSum[0])).Append(" dot=").Append(Fmt.Num(CatSum[1]));
+            sb.Append(" expl=").Append(Fmt.Num(CatSum[2])).Append(" gz=").Append(Fmt.Num(CatSum[3]));
+            int stage = -1;
+            try { if (Rsm != null) stage = Rsm.GetRawStageIndex(); } catch (Exception) { }
+            sb.Append(" meleeCalls=").Append(meleeCalls).Append(" ctxDamage=").Append(Fmt.Num(ctxSum)).Append(" zones=").Append(ZoneOwner.Count).Append(" projectiles=").Append(ProjOwner.Count);
+            if (r.Rolls > 0) sb.Append(" crit=").Append((r.Crits * 100.0 / r.Rolls).ToString("0.0")).Append("% avgChance=").Append((r.ChanceSum * 100.0 / r.Rolls).ToString("0.0"));
+            sb.Append(" stage=").Append(depth).Append(" rawStage=").Append(stage);
+            foreach (var s in r.Sources)
+            {
+                if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct)
+                    sb.Append(" | [").Append(s.Name).Append("] total=").Append(Fmt.Num(s.Total)).Append(" dps=").Append(Fmt.Num(s.Dps)).Append(" statuses=").Append(Fmt.Num(s.Stacks));
+                if (s.Kind != Kind.Weapon) continue;
+                float time = 0;
+                double dps = 0;
+                foreach (var h in s.Live) { try { time = Math.Max(time, h.TrackedTime); dps += h.TrackedDPS; } catch (Exception) { } }
+                sb.Append(" | ").Append(s.Name).Append(" total=").Append(Fmt.Num(s.Total)).Append(" gameDps=").Append(Fmt.Num(dps))
+                  .Append(" gameTime=").Append(time.ToString("0")).Append(" ourDps=").Append(Fmt.Num(s.Total / Math.Max(1f, Clock - s.First)));
+            }
+            sb.Append(" | zoneDamageCredits=").Append(zoneCredit).Append(" projectileDamageCredits=").Append(projCredit);
+            foreach (var s in r.Sources)
+            {
+                if (s.Kind != Kind.Weapon || s.Stacks <= 0) continue;
+                double ours = 0;
+                for (int k = 1; k < 7; k++) ours += s.Status[k];
+                sb.Append(" | statusCheck ").Append(s.Name).Append(" game=").Append(Fmt.Num(s.Stacks)).Append(" typed=").Append(Fmt.Num(ours));
+            }
+            Plugin.L.LogInfo(sb.ToString());
+            LogHooks("Hook counts");
+        }
+
+        private static void LogHooks(string label)
+        {
+            var sb = new System.Text.StringBuilder(label).Append(':');
+            var never = new System.Text.StringBuilder();
+            for (int i = 0; i < Hits.Length; i++)
+            {
+                string n = ((Hk)i).ToString();
+                sb.Append(' ').Append(n).Append('=').Append(Hits[i]);
+                if (Hits[i] == 0) never.Append(' ').Append(n);
+            }
+            Plugin.L.LogInfo(sb.ToString());
+            if (never.Length > 0 && label.StartsWith("Run end")) Plugin.L.LogInfo("Not seen yet this session (may just need the item or situation):" + never);
+        }
+    }
+}
