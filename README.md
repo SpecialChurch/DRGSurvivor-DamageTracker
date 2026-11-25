@@ -30,7 +30,7 @@ Opens automatically at the end of a run to display a timeline of the run's damag
 - Click a source to see its details, click its colored box to hide its line.
 - Mouse wheel over the graph zooms, click the graph to pin a moment, click a depth label or a stage row to zoom to that stage.
 - Tabs switch the graph between total damage, DPS and status applied. Left and Right change run.
-- Milestones run from a label strip down through the graph: weapons, level ups, overclocks, artifacts, objectives, bosses and the drop pod. Hover one to see everything that happened at that moment. Hover a source in the table to highlight its line and the milestones that mention it.
+- Milestones run from a label strip down through the graph: new depths, weapons, level ups, overclocks, damage type changes, artifacts, threat increases, objectives, bosses and the drop pod. Labels are placed by importance, so in a busy stretch the level ups give way first. Hover one to see everything that happened at that moment. Hover a source in the table to highlight its line and the milestones that mention it.
 - Sources of the same damage type get lighter and darker versions of the type color so their lines can be told apart.
 - Threat level per depth is tracked and shown on the timeline.
 Each run is saved as a small JSON file in the game's persistent data folder, under `DamageTracker/runs` (on Windows, inside `AppData\LocalLow` in the game's own folder). Old runs are pruned to the number set in History settings. Nothing is exported or uploaded.

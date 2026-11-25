@@ -225,9 +225,9 @@ namespace DamageTracker
         {
             switch (kind)
             {
-                case "boss": case "objective": case "secondary": case "pod": return 3;
-                case "artifact": case "weapon": return 2;
-                case "overclock": return 1;
+                case "boss": case "objective": case "secondary": case "pod": case "stage": return 3;
+                case "artifact": case "weapon": case "damagetype": return 2;
+                case "overclock": case "threat": return 1;
                 default: return 0;
             }
         }
@@ -248,7 +248,7 @@ namespace DamageTracker
                 foreach (var ev in m.Evs)
                 {
                     int p = Prio(ev.Kind);
-                    if (p > m.Prio) { m.Prio = p; m.Col = EventColor(ev.Kind); }
+                    if (p > m.Prio) { m.Prio = p; m.Col = EventColor(ev); }
                     if (sb.Length > 0) sb.Append(", ");
                     sb.Append(EventLabel(ev));
                 }
@@ -555,13 +555,25 @@ namespace DamageTracker
 
         private static string SeriesName(Run run, int series) => metric == 2 ? Names.Status[series + 1] : run.Sources[series].Name;
 
-        // Milestones drawn on the graph. Upgrade and threat events repeat other information and are left out.
-        private static bool Milestone(Ev ev) => ev.Kind != "threat" && ev.Kind != "stage" && ev.Kind != "upgrade" && ev.Kind != "damagetype";
+        // Every tracked event is a milestone. The one exception is "upgrade", saved by runs before 0.4.0: each one is an
+        // exact copy of a level up at the same moment for the same weapon, so the level up marker already shows it.
+        private static bool Milestone(Ev ev) => ev.Kind != "upgrade";
 
-        private static Color EventColor(string kind)
+        private static readonly Color StageCol = new Color(0.96f, 0.64f, 0.12f), ThreatCol = new Color(1f, 0.42f, 0.22f);
+
+        private static Color EventColor(Ev ev)
         {
-            switch (kind)
+            switch (ev.Kind)
             {
+                case "stage": return StageCol;
+                case "threat": return ThreatCol;
+                case "damagetype":
+                {
+                    // "Carrier Drone: Fire to Electrical" takes the color of the type it changed to
+                    string t = ev.Text ?? "";
+                    for (int i = 0; i < Names.Damage.Length; i++) if (t.EndsWith(" to " + Names.Damage[i], StringComparison.Ordinal)) return Names.DamageColor[i];
+                    return new Color(0.5f, 0.9f, 1f);
+                }
                 case "weapon": return new Color(1f, 0.85f, 0.2f);
                 case "artifact": return new Color(0.8f, 0.5f, 1f);
                 case "overclock": return new Color(1f, 0.55f, 0.2f);
@@ -585,6 +597,12 @@ namespace DamageTracker
                 if (k > 0) return t.Substring(0, k) + " Lv " + t.Substring(k + 7);
             }
             if (ev.Kind == "overclock") { int k = t.IndexOf(" overclock: "); if (k > 0) return t.Substring(0, k) + " OC"; }
+            if (ev.Kind == "stage" && t.StartsWith("Stage ")) return "Depth " + t.Substring(6);
+            if (ev.Kind == "damagetype")
+            {
+                int c = t.IndexOf(": "), k = t.LastIndexOf(" to ");
+                if (c > 0 && k > c) return t.Substring(0, c) + " now " + t.Substring(k + 4);
+            }
             return t;
         }
 

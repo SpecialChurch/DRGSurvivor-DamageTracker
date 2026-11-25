@@ -9,10 +9,10 @@ namespace DamageTracker
 {
     internal static class Settings
     {
-        // Section names are part of the config file, so they keep their numbers. Renaming one would reset everything
-        // in it to defaults for people who already changed something. (5 was the font section, removed in 0.4.0.)
+        // Section names are part of the config file. Renaming one resets everything in it to defaults (0.4.1 moved
+        // Status and History up a number when the font section went away).
         private const string General = "1 General", Layout = "2 Layout", Columns = "3 Columns",
-            Text = "4 Text", Status = "6 Status", History = "7 History";
+            Text = "4 Text", Status = "5 Status", History = "6 History";
 
         public static ConfigEntry<bool> Enabled, HideWhenPaused, DebugLog;
         public static ConfigEntry<string> ReviewKey;
