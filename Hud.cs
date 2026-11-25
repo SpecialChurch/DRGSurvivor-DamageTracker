@@ -294,6 +294,15 @@ namespace DamageTracker
             Perf.Add(Sec.HudDraw, t);
         }
 
+        // Draws sample rows through the normal text path, for the benchmark in Probe.
+        public static void BenchText(int rows)
+        {
+            var st = Styles;
+            if (st.Body == null) return;
+            for (int i = 0; i < rows; i++)
+                st.Draw(new Rect(10, 10 + i * 8, 400, 20), "Slither Drones   1,234,567   2,591   96%", st.Body, st.BodyD);
+        }
+
         // Builds the text styles ahead of the first run, so fonts are looked up in the menu and not at run start.
         public static void Warm() { if (Styles.Dirty()) Styles.Build(); }
 
