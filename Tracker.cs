@@ -16,6 +16,9 @@ using EGameState = GameController.EGameState;
 
 namespace DamageTracker
 {
+    // What the status context was before a weapon's apply method started, so nested calls restore it correctly.
+    internal struct StatusFrame { public WeaponHandler Ctx; public bool Other; }
+
     internal static class Tracker
     {
         public static Run Run, Last;
@@ -25,6 +28,7 @@ namespace DamageTracker
         public static bool RollSuper, Boscoing;
         public static SourceRec Ctx; // the non weapon source whose code is running right now, if any
         public static WeaponHandler StatusCtx;
+        public static bool StatusOther;       // true inside ApplyOtherStatusEffects, the extra statuses a build adds to hits
         public static readonly double[] Pending = new double[7];
 
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
@@ -51,6 +55,9 @@ namespace DamageTracker
         private static int slowLogged;
         private static readonly Dictionary<string, SourceRec> Weapons = new();
         private static readonly Dictionary<IntPtr, SourceRec> ByPtr = new();
+        private static readonly HashSet<IntPtr> Ignored = new();   // weapon handlers with no name, not a real weapon
+        private static readonly bool[] StatusSeen = new bool[14];
+        private static SourceRec meleeSrc;
         private static WeaponHandler lastWeapon;
         private static int lastWeaponFrame = -1, depth = -1, calibLogged;
         private static float nextSample, nextCalib;
@@ -92,6 +99,9 @@ namespace DamageTracker
             ctxSum = 0;
             Weapons.Clear();
             ByPtr.Clear();
+            Ignored.Clear();
+            meleeSrc = null;
+            Perf.Note("run start");
             Clock = 0f;
             nextSample = 0f;
             nextCalib = 30f;
@@ -105,7 +115,13 @@ namespace DamageTracker
             Run = null;
             Refresh(r);
             r.Duration = Clock;
-            if (Settings.DebugLog.Value) LogHooks("Run end hook counts");
+            if (Settings.DebugLog.Value)
+            {
+                LogHooks("Run end hook counts");
+                Plugin.L.LogInfo(Perf.Report());
+                var errs = Guard.Report();
+                if (errs.Length > 0) Plugin.L.LogInfo(errs);
+            }
             if (r.Total <= 0 || Clock < 5f) return;
             Snapshot(r);
             Last = r;
@@ -182,7 +198,7 @@ namespace DamageTracker
             Ctx = ctxDepth < CtxStack.Length ? CtxStack[ctxDepth] : null;
         }
 
-        public static void EnterMelee() { meleeCalls++; Enter(CtxSource("Default Melee", Kind.Direct, 0)); }
+        public static void EnterMelee() { meleeCalls++; Enter(meleeSrc ??= CtxSource("Default Melee", Kind.Direct, 0)); }
 
         public static void EnterArtifact(string name, int type) => Enter(CtxSource(name, Kind.Artifact, type));
 
@@ -191,6 +207,7 @@ namespace DamageTracker
             if (Ctx != null && Ctx.Kind == Kind.Artifact)
             {
                 ZoneOwner[z.Pointer] = Ctx;
+                Hooks.EnsureZoneTick();
                 LogOnce("zone:" + Ctx.Name, "Ground zone created inside artifact " + Ctx.Name + "; its ticks will be credited to it");
             }
         }
@@ -263,12 +280,14 @@ namespace DamageTracker
             var r = Run;
             if (r == null) return null;
             if (ByPtr.TryGetValue(h.Pointer, out var s)) return s;
+            if (Ignored.Count > 0 && Ignored.Contains(h.Pointer)) return null;
             try
             {
                 if (h.EnemyOwner != null) return null;
                 // Everything Bosco shoots is one source, whatever weapon data his chip swapped in.
                 bool bosco = Boscoing || (h.Data != null && h.Data.IsBoscoSkill);
                 string name = bosco ? "Bosco" : (h.Data?.Title ?? "Weapon");
+                if (string.IsNullOrWhiteSpace(name)) { Ignored.Add(h.Pointer); return null; }
                 if (!Weapons.TryGetValue(name, out s))
                 {
                     int ty = Names.Dmg(h.DamageType);
@@ -342,13 +361,35 @@ namespace DamageTracker
             r.StatusGlobal[type] += stacks;
             SourceRec s;
             if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s))
+            {
                 s.Status[type] += stacks;
+                int k = type * 2 + (StatusOther ? 1 : 0);
+                if (!StatusSeen[k] && Settings.DebugLog.Value)
+                {
+                    StatusSeen[k] = true;
+                    Plugin.L.LogInfo("Status " + Names.Status[type] + " first applied through " + (StatusOther ? "ApplyOtherStatusEffects" : "ApplyStatusEffects") + " by " + s.Name);
+                }
+            }
             else if (Ctx != null)
                 Ctx.Status[type] += stacks;
             else if (lastWeapon != null && lastWeaponFrame == Time.frameCount && ByPtr.TryGetValue(lastWeapon.Pointer, out s))
                 s.Status[type] += stacks;
             else
                 Pending[type] += stacks;
+        }
+
+        public static StatusFrame PushStatus(WeaponHandler h, bool other)
+        {
+            var f = new StatusFrame { Ctx = StatusCtx, Other = StatusOther };
+            StatusCtx = h;
+            StatusOther = other;
+            return f;
+        }
+
+        public static void PopStatus(StatusFrame f)
+        {
+            StatusCtx = f.Ctx;
+            StatusOther = f.Other;
         }
 
         public static void WeaponStatus(WeaponHandler h)
@@ -482,6 +523,9 @@ namespace DamageTracker
             }
             Plugin.L.LogInfo(sb.ToString());
             LogHooks("Hook counts");
+            Plugin.L.LogInfo(Perf.Report());
+            var errors = Guard.Report();
+            if (errors.Length > 0) Plugin.L.LogInfo(errors);
         }
 
         private static void LogHooks(string label)

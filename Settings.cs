@@ -26,10 +26,10 @@ namespace DamageTracker
 
         public static ConfigEntry<string> BodyFont, NumberFont, HeaderFont;
 
-        public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal;
+        public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
 
-        public static ConfigEntry<bool> SaveRuns, AutoOpenReview;
+        public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons;
         public static ConfigEntry<int> KeepRuns, SampleSeconds;
 
         public static void Bind(ConfigFile c)
@@ -53,7 +53,7 @@ namespace DamageTracker
             BarBasis = Add(c, Layout, "BarBasis", "Top source", "Bar length is relative to the top source or to the share of total damage.",
                 new AcceptableValueList<string>("Top source", "Share of total"));
 
-            ShowIcons = Add(c, Columns, "ShowIcons", true, "Show weapon and damage type icons next to names.");
+            ShowIcons = Add(c, Columns, "ShowIcons", true, "Show icons next to source names in the damage panel.");
             ShowHeader = Add(c, Columns, "ShowHeader", true, "Show the row of column titles above the bars.");
             ShowTotal = Add(c, Columns, "ShowTotal", true, "Show total damage per source.");
             ShowDps = Add(c, Columns, "ShowDps", true, "Show DPS per source.");
@@ -78,11 +78,13 @@ namespace DamageTracker
             ShowStatusRate = Add(c, Status, "ShowRate", true, "Show applications per second (APS) per weapon.");
             ShowStatusTotal = Add(c, Status, "ShowTotal", true, "Show total status applications per weapon.");
             StatusRows = Add(c, Status, "StatusRows", 6, "Maximum number of weapon rows in the status panel.", new AcceptableValueRange<int>(1, 12));
+            ShowStatusIcons = Add(c, Status, "ShowIcons", true, "Show icons next to source names in the status panel.");
 
             SaveRuns = Add(c, History, "SaveRuns", true, "Save a small file for every finished run.");
             AutoOpenReview = Add(c, History, "AutoOpenReview", false, "Open the run review automatically on the end screen.");
             KeepRuns = Add(c, History, "KeepRuns", 50, "Number of saved runs to keep.", new AcceptableValueRange<int>(5, 200));
             SampleSeconds = Add(c, History, "SampleSeconds", 2, "Seconds between timeline samples in saved runs.", new AcceptableValueRange<int>(1, 10));
+            ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show icons next to source names in the run review.");
         }
 
         public static Color Parse(ConfigEntry<string> entry, Color fallback) =>

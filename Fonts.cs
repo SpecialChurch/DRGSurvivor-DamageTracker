@@ -3,7 +3,7 @@
 // plus the source font of any TextMeshPro asset), then against .ttf and .otf files shipped in the
 // plugin's fonts folder. Loading a font from a file is not offered directly by this game's Unity
 // build, so several routes are tried and each result is logged. If nothing works the Unity default
-// is used and the lookup is retried every few seconds.
+// is used. A font that is not found is remembered, so the search never runs twice for it.
 
 using System;
 using System.Collections.Generic;
@@ -18,31 +18,23 @@ namespace DamageTracker
     internal static class Fonts
     {
         private static readonly Dictionary<string, Font> Found = new();
-        private static readonly HashSet<string> Missing = new();
+        private static readonly HashSet<string> Failed = new();
         private static readonly Dictionary<string, Font> FileFonts = new();
         private static readonly HashSet<string> FileFailed = new();
         private static string[] files;
         private static bool listed;
 
         public static int Version;                    // bumps when a font is found, so styles rebuild
-        public static bool HasMissing => Missing.Count > 0;
 
         public static Font Get(string wanted)
         {
             string key = Norm(wanted);
-            if (key.Length == 0) return null;
+            if (key.Length == 0 || Failed.Contains(key)) return null;
             if (Found.TryGetValue(key, out var f)) return f;
             f = Find(key, wanted);
-            if (f != null) { Found[key] = f; Missing.Remove(key); Version++; }
-            else Missing.Add(key);
+            if (f != null) { Found[key] = f; Version++; }
+            else Failed.Add(key);
             return f;
-        }
-
-        public static void RetryMissing()
-        {
-            if (Missing.Count == 0) return;
-            var keys = new List<string>(Missing);
-            foreach (var k in keys) Get(k);
         }
 
         private static Font Find(string key, string wanted)

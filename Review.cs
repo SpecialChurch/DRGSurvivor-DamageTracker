@@ -25,7 +25,7 @@ namespace DamageTracker
         private static readonly List<Stage> Stages = new();
         private static List<Run> runs = new();
         private static int idx, metric, sel = -1, pin = -1, listTop, hoverStage = -1;
-        private static bool open, clicked, blocking, click;
+        private static bool open, clicked, blocking, click, drawn;
         private static Vector2 clickPos, mouse, cp;
         private static float wheel, v0, v1;
         private static EGameState prev;
@@ -33,7 +33,7 @@ namespace DamageTracker
         private static KeyCode key = KeyCode.F8;
         private static Run shown;
         private static int[] order = new int[0];
-        private static Texture2D stripes;
+        private static UnityEngine.EventSystems.EventSystem blocked;
 
         private static readonly Color Panelbg = new Color(0.03f, 0.05f, 0.06f, 0.96f);
         private static readonly Color Amber = new Color(0.96f, 0.64f, 0.12f);
@@ -50,34 +50,63 @@ namespace DamageTracker
                 if (prev == EGameState.ENDSCREEN && Settings.AutoOpenReview.Value) Open();
             }
             if (e.type == EventType.KeyDown && Keys(e, menu)) e.Use();
-            if (open && e.type == EventType.MouseDown && e.button == 0) { clicked = true; clickPos = e.mousePosition; e.Use(); }
-            else if (open && e.type == EventType.ScrollWheel) { wheel += e.delta.y; e.Use(); }
+            if (open && drawn && e.type == EventType.MouseDown && e.button == 0) { clicked = true; clickPos = e.mousePosition; e.Use(); }
+            else if (open && drawn && e.type == EventType.ScrollWheel) { wheel += e.delta.y; e.Use(); }
             if (!menu) open = false;
-            Block(open);
-            if (!open || e.type != EventType.Repaint) return;
-            if (Styles.Dirty()) Styles.Build();
-            Draw();
+            if (open && e.type == EventType.Repaint)
+            {
+                long t = Perf.T();
+                if (Styles.Dirty()) Styles.Build();
+                Draw();
+                drawn = true;
+                Perf.Add(Sec.ReviewDraw, t);
+            }
+            if (!open) drawn = false;
+            Block(open && drawn); // the game's input is only taken once the review has drawn a frame without an error
         }
 
+        // Called when drawing failed: close the review and give the game its input back.
+        public static void Abort()
+        {
+            open = false;
+            drawn = false;
+            Block(false);
+        }
+
+        // Disables the event system that was current when the review opened, and later enables that same one,
+        // even if another has become current in between.
         private static void Block(bool on)
         {
             if (on == blocking) return;
             blocking = on;
             try
             {
-                var es = UnityEngine.EventSystems.EventSystem.current;
-                if (es != null) es.enabled = !on;
-                Tracker.LogOnce("evsys" + on, "Game UI input " + (on ? "paused" : "restored") + " (event system " + (es != null ? "found" : "not found") + ")");
+                if (on)
+                {
+                    var es = UnityEngine.EventSystems.EventSystem.current;
+                    if (es != null && es.enabled) { es.enabled = false; blocked = es; }
+                    Tracker.LogOnce("evsys" + on, "Game UI input paused (event system " + (es != null ? "found" : "not found") + ")");
+                }
+                else
+                {
+                    if (blocked != null) blocked.enabled = true;
+                    blocked = null;
+                    var cur = UnityEngine.EventSystems.EventSystem.current;
+                    if (cur != null && !cur.enabled) cur.enabled = true;
+                    Tracker.LogOnce("evsys" + on, "Game UI input restored");
+                }
             }
-            catch (Exception ex) { Plugin.L.LogWarning("Could not change game UI input: " + ex.Message); }
+            catch (Exception ex) { blocked = null; Plugin.L.LogWarning("Could not change game UI input: " + ex.Message); }
         }
 
         private static void Open()
         {
+            long t = Perf.T();
             runs = History.LoadAll();
             idx = 0;
             open = true;
             shown = null;
+            Perf.Add(Sec.ReviewOpen, t);
         }
 
         private static bool Keys(Event e, bool menu)
@@ -160,21 +189,6 @@ namespace DamageTracker
             return new Rect(r.x + 1, r.y + hh + 1, r.width - 2, r.height - hh - 2);
         }
 
-        private static void Stripes(Rect r)
-        {
-            if (stripes == null)
-            {
-                stripes = new Texture2D(32, 32, TextureFormat.RGBA32, false);
-                stripes.wrapMode = TextureWrapMode.Repeat;
-                stripes.hideFlags = HideFlags.HideAndDontSave;
-                for (int y = 0; y < 32; y++)
-                    for (int x = 0; x < 32; x++)
-                        stripes.SetPixel(x, y, (x + y) % 32 < 16 ? new Color(0.96f, 0.64f, 0.12f) : new Color(0.05f, 0.05f, 0.04f));
-                stripes.Apply();
-            }
-            GUI.DrawTextureWithTexCoords(r, stripes, new Rect(0, 0, r.width / 32f, r.height / 32f));
-        }
-
         private static void Tooltip(List<string> lines, Vector2 at, Rect bounds)
         {
             if (lines.Count == 0) return;
@@ -210,8 +224,9 @@ namespace DamageTracker
             Gfx.Fill(new Rect(0, 0, W, H), new Color(0.01f, 0.03f, 0.04f, 0.97f));
 
             float m = Mathf.Round(W * 0.02f), by = 10, bh = Mathf.Round(st.Big.fontSize * 1.4f);
-            Stripes(new Rect(m, by, W * 0.22f, bh));
-            Stripes(new Rect(W - m - W * 0.22f, by, W * 0.22f, bh));
+            var dark = new Color(0.05f, 0.05f, 0.04f);
+            Gfx.Stripes(new Rect(m, by, W * 0.22f, bh), Amber, dark);
+            Gfx.Stripes(new Rect(W - m - W * 0.22f, by, W * 0.22f, bh), Amber, dark);
             st.Draw(new Rect(W * 0.25f, by, W * 0.5f, bh), "RUN REVIEW", st.Big, st.BigD);
             float y = by + bh + 8, ch = Settings.HeaderSize.Value + 10;
 
@@ -295,7 +310,7 @@ namespace DamageTracker
                 if (off) Gfx.Rim(box, s.Color, 2f); else Gfx.Fill(box, s.Color);
                 float nx = row.x + 28;
                 var icon = Hud.IconFor(s);
-                if (icon != null && Settings.ShowIcons.Value) { Icons.Draw(new Rect(nx, y + 3, rh - 6, rh - 6), icon); nx += rh - 2; }
+                if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(nx, y + 3, rh - 6, rh - 6), icon); nx += rh - 2; }
                 st.Draw(new Rect(nx, y, row.xMax - nx - cShare - cDps - cTotal - 10, rh), s.Name, st.Body, st.BodyD);
                 double pct = run.Total > 0 ? s.Total * 100 / run.Total : 0;
                 st.Draw(new Rect(right - cShare, y, cShare, rh), Fmt.Pct(pct), st.Num, st.NumD);
@@ -532,10 +547,10 @@ namespace DamageTracker
             float ih = lh + 6;
             var icon = Hud.IconFor(s);
             float nx = x;
-            if (icon != null && Settings.ShowIcons.Value) { Icons.Draw(new Rect(x, y, ih, ih), icon); nx += ih + 6; }
+            if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(x, y, ih, ih), icon); nx += ih + 6; }
             GUI.Label(new Rect(nx, y, w - nx + x - 70, ih), s.Name, st.Head);
             var ti = Icons.Type(s.Type);
-            if (ti != null && Settings.ShowIcons.Value) Icons.Draw(new Rect(x + w - ih, y, ih, ih), ti);
+            if (ti != null && Settings.ShowReviewIcons.Value) Icons.Draw(new Rect(x + w - ih, y, ih, ih), ti);
             y += ih + 4;
 
             Row(ref y, x, w, lh, "Total damage", Fmt.Full(s.Total), limit);

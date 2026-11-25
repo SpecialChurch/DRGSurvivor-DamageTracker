@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.3.1";
+        public const string Version = "0.3.2";
 
         internal static BepInEx.Logging.ManualLogSource L;
 
@@ -41,12 +41,45 @@ namespace DamageTracker
     {
         public Driver(IntPtr ptr) : base(ptr) { }
 
-        private void Update() { Tracker.Tick(Time.deltaTime); Icons.Pump(); }
+        private float hudOff, reviewOff;
+        private bool warmed;
 
+        private void Update()
+        {
+            Perf.On = Settings.DebugLog.Value;
+            Perf.Frame(Time.unscaledDeltaTime);
+            long t = Perf.T();
+            Tracker.Tick(Time.deltaTime);
+            Perf.Add(Sec.Tick, t);
+            Icons.Pump();
+            // Fonts are looked up in the menu, so the first run does not pay for it.
+            if (!warmed && Tracker.State == EGameState.MENU && Time.unscaledTime > 3f)
+            {
+                warmed = true;
+                try { Hud.Warm(); } catch (Exception e) { Guard.Fail("Warm up", e); }
+            }
+        }
+
+        // A drawing error is logged a few times, the GUI state is put back, and that part sits out for two seconds.
         private void OnGUI()
         {
-            Hud.OnGUI();
-            Review.OnGUI();
+            float now = Time.unscaledTime;
+            if (now >= hudOff)
+            {
+                try { Hud.OnGUI(); }
+                catch (Exception e) { Guard.Fail("HUD", e); Recover(e); hudOff = now + 2f; }
+            }
+            if (now >= reviewOff)
+            {
+                try { Review.OnGUI(); }
+                catch (Exception e) { Guard.Fail("Review", e); Recover(e); Review.Abort(); reviewOff = now + 2f; }
+            }
+        }
+
+        private static void Recover(Exception e)
+        {
+            Gfx.Recover();
+            if (e is Il2CppInterop.Runtime.ObjectCollectedException) Icons.Drop();
         }
 
         private void OnApplicationQuit()

@@ -9,8 +9,6 @@ namespace DamageTracker
 {
     internal static class Gfx
     {
-        private static readonly Texture2D[] Grad = new Texture2D[6];
-
         public static void Fill(Rect r, Color c)
         {
             var old = GUI.color;
@@ -19,26 +17,48 @@ namespace DamageTracker
             GUI.color = old;
         }
 
-        // Vertical gradient in the game's report colors: top color fading to the bottom color.
+        // Vertical gradient in the game's report colors: top color fading to the bottom color. Drawn as a few flat
+        // bands of the built in white texture, so there is no texture of ours for the game to unload.
         public static void Gradient(Rect r, int type, float alpha)
         {
+            int n = Mathf.Clamp((int)(r.height / 3f), 2, 10);
+            Color bottom = Names.DamageColor[type], top = Names.DamageTop[type];
             var old = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, alpha);
-            GUI.DrawTexture(r, GradientTexture(type));
+            float y0 = r.y;
+            for (int i = 0; i < n; i++)
+            {
+                float y1 = r.y + Mathf.Round(r.height * (i + 1) / n);
+                var c = Color.Lerp(top, bottom, (i + 0.5f) / n);
+                c.a = alpha;
+                GUI.color = c;
+                GUI.DrawTexture(new Rect(r.x, y0, r.width, y1 - y0), Texture2D.whiteTexture);
+                y0 = y1;
+            }
             GUI.color = old;
         }
 
-        private static Texture2D GradientTexture(int t)
+        // Diagonal hazard stripes: flat bars, rotated, inside a clip.
+        public static void Stripes(Rect r, Color a, Color b)
         {
-            var tex = Grad[t];
-            if (tex != null) return tex;
-            tex = new Texture2D(1, 32, TextureFormat.RGBA32, false);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            tex.hideFlags = HideFlags.HideAndDontSave;
-            for (int i = 0; i < 32; i++) tex.SetPixel(0, i, Color.Lerp(Names.DamageColor[t], Names.DamageTop[t], i / 31f)); // row 0 is the bottom
-            tex.Apply();
-            Grad[t] = tex;
-            return tex;
+            Fill(r, b);
+            GUI.BeginClip(r);
+            var saved = GUI.matrix;
+            GUIUtility.RotateAroundPivot(-45f, Vector2.zero);
+            float step = 14f, len = r.width + r.height;
+            var old = GUI.color;
+            GUI.color = a;
+            for (float x = -r.height * 0.7072f - step; x < r.width * 0.7072f; x += step * 2f)
+                GUI.DrawTexture(new Rect(x, -len, step, len * 2f), Texture2D.whiteTexture);
+            GUI.color = old;
+            GUI.matrix = saved;
+            GUI.EndClip();
+        }
+
+        // After a drawing error: put the GUI state back so the next frame starts clean.
+        public static void Recover()
+        {
+            GUI.matrix = Matrix4x4.identity;
+            GUI.color = Color.white;
         }
 
         public static void Rim(Rect r, Color c, float w)
@@ -67,15 +87,12 @@ namespace DamageTracker
         public int Effect, Thick;
         public Color BodyC, NumC, HeadC;
         private string key = "";
-        private float retryAt;
+        private float checkAt;
 
         public bool Dirty()
         {
-            if (Fonts.HasMissing && Time.unscaledTime >= retryAt)
-            {
-                retryAt = Time.unscaledTime + 10f;
-                Fonts.RetryMissing();
-            }
+            if (Body != null && Time.unscaledTime < checkAt) return false;
+            checkAt = Time.unscaledTime + 0.5f;
             var s = Fonts.Version + Settings.BodyFont.Value + Settings.NumberFont.Value + Settings.HeaderFont.Value + Settings.BodySize.Value + "," +
                     Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value + Settings.NumberColor.Value + Settings.HeaderColor.Value;
             if (s == key && Body != null) return false;
@@ -138,11 +155,11 @@ namespace DamageTracker
     internal static class Hud
     {
         private struct Row { public string Name, Total, Dps, Pct, Crit; public float Fill; public Color Col; public int Type; public Icon Icon; }
-        private struct StatRow { public string Name, Stacks, Rate; public float[] Seg; }
+        private struct StatRow { public string Name, Stacks, Rate; public float[] Seg; public Icon Icon; }
 
         private static readonly Row[] Rows = new Row[24];
         private static readonly StatRow[] SRows = new StatRow[12];
-        private static readonly List<SourceRec> Sorted = new();
+        private static readonly List<SourceRec> Sorted = new(), StatList = new();
         private static readonly TextStyles Styles = new();
         private static int nRows, nStat;
         private static string title = "", sub = "", statLine = "";
@@ -153,13 +170,20 @@ namespace DamageTracker
             if (!Settings.Enabled.Value || Tracker.Run == null || Tracker.State != EGameState.CORE) return;
             if (Event.current.type != EventType.Repaint) return;
             if (Settings.HideWhenPaused.Value && Time.timeScale <= 0f) return;
+            long t = Perf.T();
             if (Time.unscaledTime >= nextBuild)
             {
                 nextBuild = Time.unscaledTime + 0.25f;
                 Rebuild();
+                Perf.Add(Sec.Rebuild, t);
+                t = Perf.T();
             }
             Draw();
+            Perf.Add(Sec.HudDraw, t);
         }
+
+        // Builds the text styles ahead of the first run, so fonts are looked up in the menu and not at run start.
+        public static void Warm() { if (Styles.Dirty()) Styles.Build(); }
 
         private static void Rebuild()
         {
@@ -210,7 +234,8 @@ namespace DamageTracker
         {
             nStat = 0;
             if (!Settings.ShowStatus.Value) return;
-            var list = new List<SourceRec>();
+            var list = StatList;
+            list.Clear();
             foreach (var s in run.Sources) if (s.Stacks > 0) list.Add(s);
             list.Sort((a, b) => b.StackRate.CompareTo(a.StackRate));
             nStat = Mathf.Min(list.Count, Mathf.Min(Settings.StatusRows.Value, SRows.Length));
@@ -221,10 +246,10 @@ namespace DamageTracker
                 double known = 0;
                 for (int k = 1; k < 7; k++) known += s.Status[k];
                 double denom = System.Math.Max(s.Stacks, known), len = System.Math.Min(1.0, s.StackRate / top);
-                var seg = new float[7];
+                var seg = SRows[i].Seg ?? new float[7];
                 for (int k = 1; k < 7; k++) seg[k] = (float)(s.Status[k] / denom * len);
                 seg[0] = (float)(System.Math.Max(0, s.Stacks - known) / denom * len); // applications we could not type
-                SRows[i] = new StatRow { Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Seg = seg };
+                SRows[i] = new StatRow { Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Seg = seg, Icon = IconFor(s) };
             }
         }
 
@@ -321,7 +346,13 @@ namespace DamageTracker
                     float rr = x + w - 4;
                     if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, bh), r.Stacks, st.Num, st.NumD); rr -= sTotal; }
                     if (sRate > 0) { st.Draw(new Rect(rr - sRate, y, sRate, bh), r.Rate, st.Num, st.NumD); rr -= sRate; }
-                    st.Draw(new Rect(x + 6, y, rr - x - 8, bh), r.Name, st.Body, st.BodyD);
+                    float sn = x + 6;
+                    if (r.Icon != null && Settings.ShowStatusIcons.Value)
+                    {
+                        Icons.Draw(new Rect(x + 3, y + 2, bh - 4, bh - 4), r.Icon);
+                        sn += bh - 2;
+                    }
+                    st.Draw(new Rect(sn, y, rr - sn - 2, bh), r.Name, st.Body, st.BodyD);
                     y += bh + gap;
                 }
             }

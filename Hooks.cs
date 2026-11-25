@@ -14,15 +14,28 @@ namespace DamageTracker
 {
     internal static class Hooks
     {
+        private static Harmony harmony;
+        private static bool zoneTickOn;
+
         public static void Apply(string guid)
         {
-            var harmony = new Harmony(guid);
+            harmony = new Harmony(guid);
             foreach (var t in typeof(Hooks).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
             {
-                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0) continue;
+                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick)) continue;
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
             }
+        }
+
+        // The ground zone tick hook is only needed once an artifact has made a zone, so it is not applied before
+        // that. The game updates hundreds of zones every frame and almost none of them matter here.
+        public static void EnsureZoneTick()
+        {
+            if (zoneTickOn) return;
+            zoneTickOn = true;
+            try { harmony.CreateClassProcessor(typeof(ZoneTick)).Patch(); Plugin.L.LogInfo("Ground zone tick hook applied"); }
+            catch (Exception e) { Plugin.L.LogWarning("Hook ZoneTick failed: " + e.Message); }
         }
 
         private static IEnumerable<MethodBase> Methods(Type type, params string[] names)
@@ -52,7 +65,10 @@ namespace DamageTracker
         private static class State { private static void Postfix(EGameState __0) => Tracker.OnState(__0); }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnPlayerDamageDone")]
-        private static class DamageDone { private static void Prefix(PlayerDamageDoneArgs __0) => Tracker.Damage(__0); }
+        private static class DamageDone
+        {
+            private static void Prefix(PlayerDamageDoneArgs __0) { long t = Perf.T(); Tracker.Damage(__0); Perf.Add(Sec.Damage, t); }
+        }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnThreatLevel")]
         private static class ThreatLevel { private static void Prefix(int __0) => Tracker.Threat(__0); }
@@ -79,7 +95,7 @@ namespace DamageTracker
         [HarmonyPatch(typeof(CombatUtils), "GetIsCrit")]
         private static class IsCrit
         {
-            private static void Postfix(bool __result, float __0, double __1, double __2) => Tracker.Roll(__result, __0, __1, __2);
+            private static void Postfix(bool __result, float __0, double __1, double __2) { long t = Perf.T(); Tracker.Roll(__result, __0, __1, __2); Perf.Add(Sec.Roll, t); }
         }
 
         // ---- weapons ------------------------------------------------------------------------
@@ -88,14 +104,17 @@ namespace DamageTracker
         private static class TotalDamage
         {
             private static void Prefix() => Tracker.RollSuper = false;
-            private static void Postfix(WeaponHandler __instance, bool __0) => Tracker.WeaponRoll(__instance, __0);
+            private static void Postfix(WeaponHandler __instance, bool __0) { long t = Perf.T(); Tracker.WeaponRoll(__instance, __0); Perf.Add(Sec.Roll, t); }
         }
 
         [HarmonyPatch(typeof(WeaponHandler), "Init")]
         private static class WeaponInit { private static void Postfix(WeaponHandler __instance) => Tracker.Weapon(__instance); }
 
         [HarmonyPatch(typeof(WeaponHandler), "TrackDamage")]
-        private static class WeaponDamage { private static void Postfix(WeaponHandler __instance) => Tracker.Weapon(__instance); }
+        private static class WeaponDamage
+        {
+            private static void Postfix(WeaponHandler __instance) { long t = Perf.T(); Tracker.Weapon(__instance); Perf.Add(Sec.Weapon, t); }
+        }
 
         [HarmonyPatch(typeof(WeaponHandler), "OnDestroy")]
         private static class WeaponDestroy { private static void Prefix(WeaponHandler __instance) => Tracker.WeaponGone(__instance); }
@@ -106,16 +125,25 @@ namespace DamageTracker
         [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
         private static class StatusApply
         {
-            private static void Postfix(EStatusEffect __0, int __1) => Tracker.StatusApplied(Names.Stat(__0), __1);
+            private static void Postfix(EStatusEffect __0, int __1) { long t = Perf.T(); Tracker.StatusApplied(Names.Stat(__0), __1); Perf.Add(Sec.Status, t); }
         }
 
-        // Statuses applied while a weapon's apply method runs are credited to that weapon, per type.
+        // Statuses applied while a weapon's apply method runs are credited to that weapon, per type. The extra
+        // statuses a build adds to hits come through the second method and are told apart in the log.
         [HarmonyPatch]
         private static class StatusContext
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(WeaponHandler), "ApplyStatusEffects", "ApplyOtherStatusEffects");
-            private static void Prefix(WeaponHandler __instance) { H(Tracker.Hk.StatusCtx); Tracker.StatusCtx = __instance; }
-            private static void Postfix() => Tracker.StatusCtx = null;
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(WeaponHandler), "ApplyStatusEffects");
+            private static void Prefix(WeaponHandler __instance, out StatusFrame __state) { H(Tracker.Hk.StatusCtx); __state = Tracker.PushStatus(__instance, false); }
+            private static void Finalizer(StatusFrame __state) => Tracker.PopStatus(__state);
+        }
+
+        [HarmonyPatch]
+        private static class StatusExtraContext
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(WeaponHandler), "ApplyOtherStatusEffects");
+            private static void Prefix(WeaponHandler __instance, out StatusFrame __state) { H(Tracker.Hk.StatusCtx); __state = Tracker.PushStatus(__instance, true); }
+            private static void Finalizer(StatusFrame __state) => Tracker.PopStatus(__state);
         }
 
         [HarmonyPatch(typeof(WeaponHandler), "AddWeaponLevel")]
@@ -165,14 +193,14 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Player), "TryBonk")]
         private static class Bonk
         {
-            private static void Prefix() { H(Tracker.Hk.Bonk); Tracker.EnterMelee(); }
+            private static void Prefix() { long t = Perf.T(); H(Tracker.Hk.Bonk); Tracker.EnterMelee(); Perf.Add(Sec.Melee, t); }
             private static void Finalizer() => Tracker.Leave();
         }
 
         [HarmonyPatch(typeof(Player), "TryMine")]
         private static class Mine
         {
-            private static void Prefix() { H(Tracker.Hk.Mine); Tracker.EnterMelee(); }
+            private static void Prefix() { long t = Perf.T(); H(Tracker.Hk.Mine); Tracker.EnterMelee(); Perf.Add(Sec.Melee, t); }
             private static void Finalizer() => Tracker.Leave();
         }
 
@@ -326,7 +354,7 @@ namespace DamageTracker
         private static class ZoneTick
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(GroundZone), "Update");
-            private static void Prefix(GroundZone __instance) { H(Tracker.Hk.ZoneTick); Tracker.EnterZone(__instance); }
+            private static void Prefix(GroundZone __instance) { long t = Perf.T(); H(Tracker.Hk.ZoneTick); Tracker.EnterZone(__instance); Perf.Add(Sec.ZoneTick, t); }
             private static void Finalizer() => Tracker.Leave();
         }
 
