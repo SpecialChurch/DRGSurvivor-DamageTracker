@@ -70,7 +70,7 @@ namespace DamageTracker
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Hex color of numbers.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Hex color of headers.");
 
-            BodyFont = Add(c, FontsSection, "Body", "BarlowCondensed-Regular", "Font for names: the name of a game font or of a .ttf in the fonts folder. Blank uses the Unity default.");
+            BodyFont = Add(c, FontsSection, "Body", "BarlowCondensed-Regular", "Font for names: the file name of a .ttf or .otf in the plugins folder, without the extension. Blank uses the Unity default.");
             NumberFont = Add(c, FontsSection, "Numbers", "JetBrainsMono-Medium", "Font for numbers and subheadings.");
             HeaderFont = Add(c, FontsSection, "Headers", "BarlowCondensed-SemiBold", "Font for headers.");
 
@@ -81,7 +81,7 @@ namespace DamageTracker
             ShowStatusIcons = Add(c, Status, "ShowIcons", true, "Show icons next to source names in the status panel.");
 
             SaveRuns = Add(c, History, "SaveRuns", true, "Save a small file for every finished run.");
-            AutoOpenReview = Add(c, History, "AutoOpenReview", false, "Open the run review automatically on the end screen.");
+            AutoOpenReview = Add(c, History, "AutoOpenReview", true, "Open the run review automatically on the end screen. The review key still opens it when this is off.");
             KeepRuns = Add(c, History, "KeepRuns", 50, "Number of saved runs to keep.", new AcceptableValueRange<int>(5, 200));
             SampleSeconds = Add(c, History, "SampleSeconds", 2, "Seconds between timeline samples in saved runs.", new AcceptableValueRange<int>(1, 10));
             ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show icons next to source names in the run review.");

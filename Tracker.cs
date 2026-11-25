@@ -212,11 +212,14 @@ namespace DamageTracker
             }
         }
 
-        public static void EnterZone(GroundZone z)
+        // Runs for every ground zone every frame, so it does the least it can: only a zone an artifact made
+        // changes the current source, and for any other zone nothing is entered and nothing needs leaving.
+        public static bool EnterZone(GroundZone z)
         {
-            SourceRec s = null;
-            if (ZoneOwner.Count > 0 && ZoneOwner.TryGetValue(z.Pointer, out s)) zoneCredit++;
-            Enter(s ?? Ctx);
+            if (ZoneOwner.Count == 0 || !ZoneOwner.TryGetValue(z.Pointer, out var s)) return false;
+            zoneCredit++;
+            Enter(s);
+            return true;
         }
 
         public static void OwnProjectile(Projectile p)

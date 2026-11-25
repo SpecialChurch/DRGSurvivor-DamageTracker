@@ -1,9 +1,8 @@
 // Author: Turtle-12
-// Font lookup. A name is first matched against fonts the game has already loaded (Unity Font objects
-// plus the source font of any TextMeshPro asset), then against .ttf and .otf files shipped in the
-// plugin's fonts folder. Loading a font from a file is not offered directly by this game's Unity
-// build, so several routes are tried and each result is logged. If nothing works the Unity default
-// is used. A font that is not found is remembered, so the search never runs twice for it.
+// Font lookup. A name is matched against the .ttf and .otf files in the plugins folder. Loading a font
+// from a file is not offered directly by this game's Unity build, so several routes are tried and each
+// result is logged. If nothing works the Unity default is used. A font that is not found is remembered,
+// so the search never runs twice for it. The game's own fonts are not used.
 
 using System;
 using System.Collections.Generic;
@@ -22,7 +21,6 @@ namespace DamageTracker
         private static readonly Dictionary<string, Font> FileFonts = new();
         private static readonly HashSet<string> FileFailed = new();
         private static string[] files;
-        private static bool listed;
 
         public static int Version;                    // bumps when a font is found, so styles rebuild
 
@@ -31,40 +29,10 @@ namespace DamageTracker
             string key = Norm(wanted);
             if (key.Length == 0 || Failed.Contains(key)) return null;
             if (Found.TryGetValue(key, out var f)) return f;
-            f = Find(key, wanted);
+            f = FromFile(key, wanted);
             if (f != null) { Found[key] = f; Version++; }
             else Failed.Add(key);
             return f;
-        }
-
-        private static Font Find(string key, string wanted)
-        {
-            var pool = new List<KeyValuePair<string, Font>>();
-            try
-            {
-                foreach (var f in Resources.FindObjectsOfTypeAll<Font>())
-                    if (f != null) pool.Add(new KeyValuePair<string, Font>(f.name, f));
-            }
-            catch (Exception e) { Plugin.L.LogWarning("Font scan failed: " + e.Message); }
-            try
-            {
-                foreach (var a in Resources.FindObjectsOfTypeAll<TMPro.TMP_FontAsset>())
-                    if (a != null && a.sourceFontFile != null) pool.Add(new KeyValuePair<string, Font>(a.name, a.sourceFontFile));
-            }
-            catch (Exception e) { Plugin.L.LogWarning("TMP font scan failed: " + e.Message); }
-
-            if (!listed)
-            {
-                listed = true;
-                var sb = new StringBuilder("Fonts the game has loaded:");
-                foreach (var p in pool) sb.Append(" [").Append(p.Key).Append(']');
-                Plugin.L.LogInfo(sb.ToString());
-            }
-
-            foreach (var p in pool)
-                if (Norm(p.Key).Contains(key)) { Plugin.L.LogInfo("Font '" + wanted + "' using game font " + p.Key); return p.Value; }
-
-            return FromFile(key, wanted);
         }
 
         private static Font FromFile(string key, string wanted)

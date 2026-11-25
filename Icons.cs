@@ -102,10 +102,10 @@ namespace DamageTracker
             {
                 float o = Mathf.Max(1f, Mathf.Round(r.height * 0.07f));
                 GUI.color = new Color(0f, 0f, 0f, old.a);
-                GUI.DrawTexture(new Rect(r.x - o, r.y - o, r.width + 2f * o, r.height + 2f * o), tex, ScaleMode.StretchToFill, true);
+                Gfx.Tex(new Rect(r.x - o, r.y - o, r.width + 2f * o, r.height + 2f * o), tex);
             }
             GUI.color = new Color(1f, 1f, 1f, old.a);
-            GUI.DrawTexture(r, tex, ScaleMode.StretchToFill, true);
+            Gfx.Tex(r, tex);
             GUI.color = old;
         }
 

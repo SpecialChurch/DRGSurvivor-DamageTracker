@@ -2,6 +2,7 @@
 // In run HUD. Rows are rebuilt four times a second; every frame only draws cached strings.
 
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using EGameState = GameController.EGameState;
 
@@ -9,11 +10,42 @@ namespace DamageTracker
 {
     internal static class Gfx
     {
+        // GUI.DrawTexture has several overloads and which ones exist in the generated game bindings depends on
+        // the install. A missing one throws MissingMethodException when the calling method is first compiled, so
+        // each overload lives in its own method and the first one that works is remembered.
+        private static int drawMode;
+
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw2(Rect r, Texture t) => GUI.DrawTexture(r, t);
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw4(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true);
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw5(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true, 0f);
+
+        public static void Tex(Rect r, Texture t)
+        {
+            for (; ; )
+            {
+                try
+                {
+                    switch (drawMode)
+                    {
+                        case 0: Draw2(r, t); return;
+                        case 1: Draw4(r, t); return;
+                        default: Draw5(r, t); return;
+                    }
+                }
+                catch (System.MissingMethodException)
+                {
+                    if (drawMode >= 2) throw;
+                    drawMode++;
+                    Plugin.L.LogWarning("GUI.DrawTexture overload not available in this install, using alternative " + drawMode);
+                }
+            }
+        }
+
         public static void Fill(Rect r, Color c)
         {
             var old = GUI.color;
             GUI.color = c;
-            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            Tex(r, Texture2D.whiteTexture);
             GUI.color = old;
         }
 
@@ -31,7 +63,7 @@ namespace DamageTracker
                 var c = Color.Lerp(top, bottom, (i + 0.5f) / n);
                 c.a = alpha;
                 GUI.color = c;
-                GUI.DrawTexture(new Rect(r.x, y0, r.width, y1 - y0), Texture2D.whiteTexture);
+                Tex(new Rect(r.x, y0, r.width, y1 - y0), Texture2D.whiteTexture);
                 y0 = y1;
             }
             GUI.color = old;
@@ -48,7 +80,7 @@ namespace DamageTracker
             var old = GUI.color;
             GUI.color = a;
             for (float x = -r.height * 0.7072f - step; x < r.width * 0.7072f; x += step * 2f)
-                GUI.DrawTexture(new Rect(x, -len, step, len * 2f), Texture2D.whiteTexture);
+                Tex(new Rect(x, -len, step, len * 2f), Texture2D.whiteTexture);
             GUI.color = old;
             GUI.matrix = saved;
             GUI.EndClip();

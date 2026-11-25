@@ -34,7 +34,17 @@ namespace DamageTracker
         {
             if (zoneTickOn) return;
             zoneTickOn = true;
-            try { harmony.CreateClassProcessor(typeof(ZoneTick)).Patch(); Plugin.L.LogInfo("Ground zone tick hook applied"); }
+            try
+            {
+                harmony.CreateClassProcessor(typeof(ZoneTick)).Patch();
+                Plugin.L.LogInfo("Ground zone tick hook applied");
+                if (Settings.DebugLog.Value)
+                {
+                    var names = new List<string>();
+                    foreach (var m in AccessTools.GetDeclaredMethods(typeof(GroundZone))) names.Add(m.Name);
+                    Plugin.L.LogInfo("GroundZone methods: " + string.Join(", ", names));
+                }
+            }
             catch (Exception e) { Plugin.L.LogWarning("Hook ZoneTick failed: " + e.Message); }
         }
 
@@ -354,8 +364,8 @@ namespace DamageTracker
         private static class ZoneTick
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(GroundZone), "Update");
-            private static void Prefix(GroundZone __instance) { long t = Perf.T(); H(Tracker.Hk.ZoneTick); Tracker.EnterZone(__instance); Perf.Add(Sec.ZoneTick, t); }
-            private static void Finalizer() => Tracker.Leave();
+            private static void Prefix(GroundZone __instance, out bool __state) => __state = Tracker.EnterZone(__instance);
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
         [HarmonyPatch]
