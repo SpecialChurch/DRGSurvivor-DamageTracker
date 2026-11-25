@@ -1,49 +1,37 @@
 # DamageTracker
-
 Author: Turtle-12
 
-An in run damage meter for Deep Rock Galactic Survivor (single player). It is read only: it watches the game's own damage numbers and never changes them, so achievements stay enabled.
+A mod to add an in-run damage meter for Deep Rock Galactic: Survivor. The whole mod is read only, modifies no values, and achievements should still function. 
+The game itself already tracks DPS and damage values for weapons, but does not offer the granularity I wanted. This provides a classic DPS tracker experience in real-time while playing, helping you determine where status application and damage is being sourced from, and what is being effective in your build. 
 
-Built for BepInEx 6 (IL2CPP) and installed through r2modman.
+There is also a timeline view at the end of the run, because I like data and it looks sick.
 
-## What it shows
+_Built for BepInEx 6 (IL2CPP) and installed through r2modman.
+Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) by tobipolar_
 
-- One bar per damage source: each weapon, each damage over time type (fire, cryo, acid and so on), each hazard, Bosco, Default Melee, each artifact and class artifact that deals damage, and an "Other sources" bar for anything not claimed yet.
-- Per second value first (DPS, or applications per second for status), then run total, then share and crit rate. Every column can be turned off. Sorted by DPS by default.
-- Weapon DPS is the game's own tracked value, so it matches what the game reports.
-- Damage over time is tracked per type, not credited to the weapon that applied it.
-- A status panel with applications per second and total for each weapon or artifact, colored by status type.
-- Crits and super crits (over 100 percent crit chance) are counted per weapon.
-- Bars use the damage type gradients. Weapon icons appear next to weapon names and damage type icons on damage over time bars, when the game has them loaded.
-- Numbers use commas below a million, then M, B and T, with scientific notation past that.
-- Only visible during a run, never in menus.
+## DPS Tracker Overlay
+- One bar per damage source: each weapon, each damage over time status type, Bosco, Default Melee, each artifact and class artifact that deals damage, and an "Other sources" bar for anything not claimed yet.
+- Per-second value first (DPS, or applications per second (APS) for statuses), then run total, then share of all damage and the actual real crit rate its hitting at. Every column can be turned off in settings with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) by tobipolar or with the config file manually. 
+- Calculations all match how the game calculates existing damage tracking, so DPS and Damage Total values in-game and on the mod should always match.
+- Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
+- Actual effective rate for crits and super crits are counted per weapon.
 
-### How damage is attributed
+### How non-Native Damage Tracking is Sourced
+- **Bosco:** everything Bosco does goes to one "Bosco" source.
+- **Default Melee:** covers all _default_ melee damage, so the pickaxe hits, punches, and Demolisher's Rockdozer.
+- **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
+- **Anything unclaimed so far:** goes to "Other sources" until they have support added to the mod.
 
-- **Bosco:** everything Bosco does goes to one "Bosco" source, even if a chip changes his weapon or damage type.
-- **Default Melee:** the punch and the pickaxe. On the driver class it also covers collision damage.
-- **Overclocks that change a weapon's damage type:** the weapon keeps its row, the bar changes color and a marker is added to the timeline.
-- **Artifacts:** damage dealt inside an artifact's trigger (shield belts, dodge zones, ground zones, shrapnel and similar) is credited to that artifact, including later ticks from zones and projectiles it created.
-- **Anything unclaimed:** goes to "Other sources", so the totals always add up to what the game reports.
-
-## Run review
-
-Press the review key (default F8) in the menu or on the end screen. The game's own menu input is paused while it is open.
-
+## Run Review Page
+Opens automatically at the end of a run to display a timeline of the run's damage and status sources over time.
 - Click a source to see its details, click its colored box to hide its line.
 - Mouse wheel over the graph zooms, click the graph to pin a moment, click a depth label or a stage row to zoom to that stage.
 - Tabs switch the graph between total damage, DPS and status applied. Left and Right change run.
 - Hover event markers to see weapons, upgrades, overclocks, damage type changes and artifacts as they happened.
 - Threat level per depth is tracked and shown on the timeline.
-
 Each run is saved as a small JSON file in the game's persistent data folder, under `DamageTracker/runs` (on Windows, inside `AppData\LocalLow` in the game's own folder). Old runs are pruned to the number set in History settings. Nothing is exported or uploaded.
 
-## Install with r2modman
-
-Players, once it is published to Thunderstore: open the game's profile in r2modman, search for DamageTracker under Online, and press Download. Updates then show up in r2modman automatically.
-
-From a zip (a release from GitHub, or one you built):
-
+## How to Import this as a Local Mod with r2modman
 1. Open r2modman and select Deep Rock Galactic Survivor.
 2. Make sure BepInEx is installed in the profile. The "BepInEx pack" mod does this.
 3. Run the game once with the profile so BepInEx generates its interop files. You can quit right after the main menu.
@@ -54,14 +42,11 @@ From a zip (a release from GitHub, or one you built):
 Optional: install [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) to change every setting from inside the game. Without it the same settings live in the config file under Config in the r2modman profile.
 
 ## Build from source
-
 You need:
-
 - The .NET SDK, version 6 or newer (`dotnet --version` to check).
 - r2modman with a Deep Rock Galactic Survivor profile named `Default`, with BepInEx installed and the game run once. The build references the game's generated interop DLLs from that profile, so it cannot build without them. Those files are the game's, so they are not in this repository.
 
 Build and package:
-
 ```powershell
 git clone <this repository>
 cd <folder>
@@ -79,7 +64,6 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 ```
 
 ### Where the log is
-
 ```
 %APPDATA%\r2modmanPlus-local\DeepRockGalacticSurvivor\profiles\Default\BepInEx\LogOutput.log
 ```
@@ -87,7 +71,6 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 After a crash, also check `ErrorLog.log` in the same BepInEx folder, or the one r2modman shows under Settings, then Profile, then Browse profile folder.
 
 ## Settings
-
 Every option is a normal BepInEx setting and also shows up in ModMenu.
 
 | Section | What it controls |
@@ -101,11 +84,9 @@ Every option is a normal BepInEx setting and also shows up in ModMenu.
 | History | Save runs, open the review automatically, how many runs to keep, graph sample interval |
 
 ## Fonts
-
 Barlow Condensed (headers and body) and JetBrains Mono (numbers) are bundled in the `fonts` folder, both under the SIL Open Font License (licenses included). This game's Unity build does not allow loading a font file at runtime, so the files may not load and the Unity default font is used instead. The log says which route was tried. This is a known limitation.
 
 ## Project layout
-
 | File | Purpose |
 | --- | --- |
 | `Plugin.cs` | Plugin entry point, version, and the injected component that ticks the tracker and draws the HUD and review |
@@ -123,7 +104,6 @@ Barlow Condensed (headers and body) and JetBrains Mono (numbers) are bundled in 
 | `fonts/` | Bundled fonts and licenses |
 
 ## How it works, briefly
-
 The game's interop assembly only contains stubs, so game logic cannot be read directly. The mod patches a small set of methods with Harmony and reads the game's own counters.
 
 - Damage comes from the game's per player damage event, which names the damage type and source category. Anything not claimed by a more specific source lands in "Other sources".
