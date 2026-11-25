@@ -1,18 +1,41 @@
 # Builds DamageTracker and makes a zip for r2modman "Import local mod".
+# If the version is new, the zip is also published as a GitHub release (needs gh, and the code committed and pushed).
 # Author: Turtle-12
 # The window stays open at the end and the full output is saved to build-log.txt.
+# -NoRelease builds the zip only. -NoPause skips the final prompt.
 
-param([switch]$NoPause)
+param([switch]$NoPause, [switch]$NoRelease)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $log = Join-Path $PSScriptRoot "build-log.txt"
 Start-Transcript -Path $log -Force | Out-Null
+
+function Publish-Release($ver, $zip) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh is not installed." }
+    if (-not (Test-Path ".git")) { throw "this folder is not a git repo." }
+    $tag = "v$ver"
+    if ((gh release list --limit 200 --json tagName --jq '.[].tagName') -contains $tag) {
+        Write-Host "Release $tag already exists, nothing to publish."
+        return
+    }
+    git fetch --quiet
+    if (git status --porcelain) { throw "uncommitted changes. Commit and push, then run package.bat again to publish $tag." }
+    $head = git rev-parse HEAD
+    if ($head -ne (git rev-parse origin/main)) { throw "local main and origin/main differ. Push or pull, then run package.bat again to publish $tag." }
+    gh release create $tag $zip --target $head --title "DamageTracker $ver" --generate-notes
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
+    Write-Host "Published release $tag" -ForegroundColor Green
+}
 
 try {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         throw "dotnet was not found. Install the .NET SDK (6 or newer), then open a new window and try again."
     }
     Write-Host "dotnet version: $(dotnet --version)"
+
+    $ver = (Get-Content manifest.json -Raw | ConvertFrom-Json).version_number
+    $code = [regex]::Match((Get-Content Plugin.cs -Raw), 'Version\s*=\s*"([^"]+)"').Groups[1].Value
+    if ($ver -ne $code) { throw "Version mismatch: manifest.json says $ver, Plugin.cs says $code. Bump both." }
 
     dotnet build -c Release -p:CopyToProfile=false
     if ($LASTEXITCODE -ne 0) { throw "Build failed. Scroll up or open build-log.txt to see the error lines." }
@@ -28,10 +51,15 @@ try {
     Copy-Item $dll $pkg
     Copy-Item fonts (Join-Path $pkg "fonts") -Recurse
 
-    $zip = Join-Path $PSScriptRoot "Turtle-12-DamageTracker-0.3.1.zip"
+    $zip = Join-Path $PSScriptRoot "Turtle-12-DamageTracker-$ver.zip"
     Compress-Archive -Path "$pkg\*" -DestinationPath $zip -Force
     Write-Host ""
     Write-Host "SUCCESS: created $zip" -ForegroundColor Green
+
+    if (-not $NoRelease) {
+        try { Publish-Release $ver $zip }
+        catch { Write-Host "Release not published: $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
 }
 catch {
     Write-Host ""

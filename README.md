@@ -39,98 +39,72 @@ Each run is saved as a small JSON file in the game's persistent data folder, und
 5. If you had an older DamageTracker, remove it first (Mods, then Uninstall) so no old files are left behind.
 6. Start the game from r2modman.
 
-Optional: install [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) to change every setting from inside the game. Without it the same settings live in the config file under Config in the r2modman profile.
+## Build from Source
+You need the .NET SDK (6 or newer) and an r2modman profile named `Default` with BepInEx installed and the game launched once. The build reads the interop DLLs BepInEx generates in that profile. They're the game's files, so they aren't in this repo.
 
-## Build from source
-You need:
-- The .NET SDK, version 6 or newer (`dotnet --version` to check).
-- r2modman with a Deep Rock Galactic Survivor profile named `Default`, with BepInEx installed and the game run once. The build references the game's generated interop DLLs from that profile, so it cannot build without them. Those files are the game's, so they are not in this repository.
-
-Build and package:
 ```powershell
-git clone <this repository>
+git clone <this repo>
 cd <folder>
 .\package.bat
 ```
 
-`package.bat` runs `package.ps1`, which builds in Release mode and writes `Turtle-12-DamageTracker-<version>.zip` next to the code. The window stays open at the end and the full output is saved to `build-log.txt`. Then import the zip into r2modman as above.
+That builds the mod and drops `Turtle-12-DamageTracker-<version>.zip` in the project folder, ready to import as above. If it fails, `build-log.txt` has the output.
 
-Quick developer loop: `dotnet build` builds and copies the DLL straight into the profile's `plugins\DamageTracker` folder, so you can start the game without importing a zip. (Fonts are only included by the zip.)
+When the version in `manifest.json` is new, it also publishes that zip as a GitHub release. That needs `gh`, and the code committed and pushed first. `.\package.ps1 -NoRelease` skips it.
 
-If your profile is not the default one or lives somewhere else, point the build at it:
+For quick testing, `dotnet build` skips the zip and copies the DLL straight into the profile's plugins folder.
 
+Different profile or location:
 ```powershell
 dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 ```
 
-### Where the log is
+## Logs
 ```
 %APPDATA%\r2modmanPlus-local\DeepRockGalacticSurvivor\profiles\Default\BepInEx\LogOutput.log
 ```
-
-After a crash, also check `ErrorLog.log` in the same BepInEx folder, or the one r2modman shows under Settings, then Profile, then Browse profile folder.
+Grab `ErrorLog.log` too if the game crashed.
 
 ## Settings
-Every option is a normal BepInEx setting and also shows up in ModMenu.
-
-| Section | What it controls |
-| --- | --- |
-| General | Enable, hide when paused, review key, debug log |
-| Layout | Position, scale, panel width, bar height, row gap, max rows, minimum share, background opacity, sort order (DPS or Total), bar basis |
-| Columns | Icons, header row, total, DPS, percent, crit, summary line |
-| Text | Body, number and header sizes, shadow or outline and thickness, colors |
-| Fonts | Body, number and header font names |
-| Status | Show the status panel, show rate, show total, rows |
-| History | Save runs, open the review automatically, how many runs to keep, graph sample interval |
+Grouped into General, Layout, Columns, Text, Fonts, Status and History. They show up in ModMenu, or in the mod's file in the profile's `BepInEx\config` folder. The review key defaults to F8 and works from the menu or the end screen.
 
 ## Fonts
-Barlow Condensed (headers and body) and JetBrains Mono (numbers) are bundled in the `fonts` folder, both under the SIL Open Font License (licenses included). This game's Unity build does not allow loading a font file at runtime, so the files may not load and the Unity default font is used instead. The log says which route was tried. This is a known limitation.
+Barlow Condensed and JetBrains Mono ship in the `fonts` folder (OFL licenses included), but this game's Unity build can't load font files at runtime, so the HUD currently falls back to the default font. Still looking for a way around it.
 
-## Project layout
-| File | Purpose |
+## Project Layout
+| File | What it does |
 | --- | --- |
-| `Plugin.cs` | Plugin entry point, version, and the injected component that ticks the tracker and draws the HUD and review |
-| `Settings.cs` | All BepInEx config entries |
-| `Model.cs` | Data types (sources, samples, events, runs), name and color tables, number formatting |
-| `Tracker.cs` | The live run: damage ledger, source attribution, weapon and status tracking, calibration logging |
-| `Hooks.cs` | All Harmony patches on the game's methods |
-| `Hud.cs` | The in run HUD, gradients and text styles |
-| `Review.cs` | The post run review screen |
-| `Icons.cs` | Copies the game's sprites into textures the mod owns, and looks up damage type icons |
+| `Plugin.cs` | Entry point and version. Ticks the tracker and draws the HUD and review |
+| `Settings.cs` | Config entries |
+| `Model.cs` | Data types, name and color tables, number formatting |
+| `Tracker.cs` | The live run: damage ledger, source attribution, weapon and status tracking |
+| `Hooks.cs` | Every Harmony patch on the game |
+| `Hud.cs` | In-run overlay |
+| `Review.cs` | Post-run review page |
+| `Icons.cs` | Icon copying and damage type icon lookup |
 | `Fonts.cs` | Font lookup and loading |
 | `History.cs` | Saving, loading and pruning run files |
-| `package.ps1` and `package.bat` | Build and zip for r2modman |
-| `manifest.json` and `icon.png` | Thunderstore package information |
-| `fonts/` | Bundled fonts and licenses |
+| `package.ps1`, `package.bat` | Build and zip for r2modman |
+| `manifest.json`, `icon.png` | Thunderstore package info |
 
-## How it works, briefly
-The game's interop assembly only contains stubs, so game logic cannot be read directly. The mod patches a small set of methods with Harmony and reads the game's own counters.
+## How It Works
+The game's interop assembly is just stubs, so its logic can't be read. The mod puts Harmony patches on a small set of methods and reads the game's own counters.
+- Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
+- Weapon totals and DPS come straight from the game's weapon tracking.
+- Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
+- Status comes from the game's status handler, crits from its crit roll.
+- Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them.
 
-- Damage comes from the game's per player damage event, which names the damage type and source category. Anything not claimed by a more specific source lands in "Other sources".
-- Weapon totals and DPS come from the game's own weapon tracking, so they match the game.
-- Artifact and melee damage is attributed with a context stack: when an artifact trigger or melee swing starts, damage reported until it ends is credited to it.
-- Status application is counted from the game's status handler.
-- Crits are counted from the game's crit roll.
-- Drawing uses IMGUI. Icons are copied into textures the mod owns, because drawing the game's own textures can crash once the game unloads them.
+## Debug Log
+On by default for now. It writes a calibration line every 30 seconds of a run and a line the first time each hook fires, so the stuff that needs a specific item to test can be confirmed later. If something looks off, send the whole `LogOutput.log` and the run files.
 
-## Debug log
-
-With DebugLog on (the default for now), calibration lines are written every 30 seconds of a run, plus one line the first time each hook fires, hook counts, and the font and icon lookups. These exist to confirm behavior that cannot be checked without the right item or situation. When reporting a bug, send the whole `LogOutput.log` and any run files involved.
-
-## Known limitations
-
-- Single player only. Co-op and damage taken are not tracked.
-- Fonts may fall back to the Unity default (see Fonts).
-- Some artifact and class ability hooks are written but not yet confirmed in play. The debug log lists which hooks have not fired yet.
-- Damage type icons are matched by name from the game's loaded sprites, so a type can be missing an icon.
+## Not Done Yet
+- Co-op and damage taken aren't tracked.
+- Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
+- Damage type icons are matched by sprite name, so some may be missing.
 
 ## Contributing
-
-- Work on a branch and open a pull request.
-- Keep code small, allocation free in per frame paths, and free of per frame logging.
-- Before pushing, run `.\package.bat` and make sure it builds with 0 warnings and 0 errors.
-- Bump the version in `Plugin.cs`, `manifest.json` and `package.ps1` together for each release.
+Branch and open a PR. Make sure `.\package.bat` builds clean first, and bump the version in `Plugin.cs`, `manifest.json` and `package.ps1` together. Nothing that allocates or logs per frame.
 
 ## License
-
-Code: choose a license before publishing (MIT is a common choice). Bundled fonts keep their own SIL Open Font License.
+Bundled fonts are under the SIL Open Font License. No license picked for the code yet.
