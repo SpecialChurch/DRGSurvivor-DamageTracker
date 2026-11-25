@@ -62,6 +62,8 @@ namespace DamageTracker
             sb.Append(",\"dur\":").Append(r.Duration.ToString("0.0", Inv)).Append(",\"total\":").Append(r.Total.ToString("0", Inv));
             sb.Append(",\"threat\":").Append(r.MaxThreat).Append(",\"rolls\":").Append(r.Rolls).Append(",\"crits\":").Append(r.Crits).Append(",\"supers\":").Append(r.Supers).Append(",\"chs\":").Append(r.ChanceSum.ToString("0.###", Inv));
             sb.Append(",\"stat\":"); Arr(sb, r.StatusGlobal);
+            sb.Append(",\"sp\":"); Arr(sb, r.Spread);
+            sb.Append(",\"fz\":").Append(r.Frozen.ToString("0", Inv));
             sb.Append(",\"sources\":[");
             for (int i = 0; i < r.Sources.Count; i++)
             {
@@ -70,7 +72,9 @@ namespace DamageTracker
                 sb.Append("{\"n\":\"").Append(Esc(s.Name)).Append("\",\"k\":").Append((int)s.Kind).Append(",\"c\":\"#").Append(ColorUtility.ToHtmlStringRGB(s.Color)).Append('"');
                 sb.Append(",\"t\":").Append(s.Total.ToString("0", Inv)).Append(",\"d\":").Append(s.Dps.ToString("0.0", Inv));
                 sb.Append(",\"h\":").Append(s.Hits).Append(",\"cr\":").Append(s.Crits).Append(",\"su\":").Append(s.Supers);
-                sb.Append(",\"sk\":").Append(s.Stacks.ToString("0", Inv)).Append(",\"st\":"); Arr(sb, s.Status); sb.Append('}');
+                sb.Append(",\"sk\":").Append(s.Stacks.ToString("0", Inv)).Append(",\"st\":"); Arr(sb, s.Status);
+                sb.Append(",\"ty\":"); Arr(sb, s.Dmg);
+                sb.Append(",\"fz\":").Append(s.Frozen.ToString("0", Inv)).Append('}');
             }
             sb.Append("],\"samples\":[");
             for (int i = 0; i < r.Samples.Count; i++)
@@ -120,6 +124,9 @@ namespace DamageTracker
             };
             if (e.TryGetProperty("chs", out var chs)) r.ChanceSum = chs.GetDouble();
             Fill(e.GetProperty("stat"), r.StatusGlobal);
+            if (e.TryGetProperty("sp", out var sp)) Fill(sp, r.Spread);
+            // Runs saved before frozen was counted on its own kept it as the seventh status.
+            r.Frozen = e.TryGetProperty("fz", out var fz) ? fz.GetDouble() : r.StatusGlobal[6];
             foreach (var s in e.GetProperty("sources").EnumerateArray())
             {
                 ColorUtility.TryParseHtmlString(s.GetProperty("c").GetString(), out var col);
@@ -131,6 +138,8 @@ namespace DamageTracker
                     Stacks = s.GetProperty("sk").GetDouble()
                 };
                 Fill(s.GetProperty("st"), rec.Status);
+                if (s.TryGetProperty("ty", out var ty)) Fill(ty, rec.Dmg);
+                rec.Frozen = s.TryGetProperty("fz", out var sfz) ? sfz.GetDouble() : rec.Status[6];
                 r.Sources.Add(rec);
             }
             foreach (var s in e.GetProperty("samples").EnumerateArray())

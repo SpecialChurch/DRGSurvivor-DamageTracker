@@ -29,11 +29,12 @@ namespace DamageTracker
         public static SourceRec Ctx; // the non weapon source whose code is running right now, if any
         public static WeaponHandler StatusCtx;
         public static bool StatusOther;       // true inside ApplyOtherStatusEffects, the extra statuses a build adds to hits
-        public static readonly double[] Pending = new double[7];
+        public static int SpreadDepth;        // above zero while a status is jumping to nearby enemies
+        private static readonly double[] Loose = new double[7];   // applications with no known source, logged only
 
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
-        public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped }
-        public static readonly int[] Hits = new int[16];
+        public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
+        public static readonly int[] Hits = new int[18];
         public static void Hit(Hk h) => Hits[(int)h]++;
         private static readonly HashSet<string> Logged = new();
         private static int zoneCredit, projCredit;
@@ -58,8 +59,7 @@ namespace DamageTracker
         private static readonly HashSet<IntPtr> Ignored = new();   // weapon handlers with no name, not a real weapon
         private static readonly bool[] StatusSeen = new bool[14];
         private static SourceRec meleeSrc;
-        private static WeaponHandler lastWeapon;
-        private static int lastWeaponFrame = -1, depth = -1, calibLogged;
+        private static int depth = -1, calibLogged;
         private static float nextSample, nextCalib;
 
         public static void OnState(EGameState s)
@@ -88,7 +88,8 @@ namespace DamageTracker
             Array.Clear(CatSum, 0, CatSum.Length);
             Array.Clear(Dot, 0, Dot.Length);
             Array.Clear(Haz, 0, Haz.Length);
-            Array.Clear(Pending, 0, Pending.Length);
+            Array.Clear(Loose, 0, Loose.Length);
+            SpreadDepth = 0;
             untracked = null;
             CtxByName.Clear();
             ZoneOwner.Clear();
@@ -132,7 +133,6 @@ namespace DamageTracker
 
         public static void Tick(float dt)
         {
-            Array.Clear(Pending, 0, 7);
             var r = Run;
             if (r == null || State != EGameState.CORE || dt <= 0f) return;
             Clock += dt;
@@ -164,6 +164,7 @@ namespace DamageTracker
             else if (Ctx != null)
             {
                 Ctx.Total += d;
+                Ctx.Dmg[t] += d;   // the ledger knows the real type, so artifacts split exactly
                 ctxSum += d;
             }
         }
@@ -364,20 +365,26 @@ namespace DamageTracker
 
         // ---- status effects -----------------------------------------------------------------
 
+        // A status is credited only when the code that applied it is known: a weapon's own apply method, or an
+        // artifact whose damage type can produce that status. Anything else, such as a status jumping from one
+        // enemy to its neighbors or one applied by game code we do not hook, is not given to a source. Guessing
+        // from the nearest weapon is what used to credit corrode to a fire belt.
         public static void StatusApplied(int type, int stacks)
         {
             var r = Run;
             if (r == null || type == 0) return;
-            if (type == 1 || type == 6)
+            if (type == 6) return; // frozen is counted when an enemy really freezes, see FreezeStarted
+            if (type == 1)
             {
-                // Slow and frozen report huge raw numbers, so count each application once.
+                // Cold reports raw stack numbers that are not comparable to other statuses, so count each application once.
                 if (slowLogged < 6 && Settings.DebugLog.Value) { slowLogged++; Plugin.L.LogInfo("Status " + Names.Status[type] + " raw=" + stacks); }
                 stacks = 1;
             }
-            r.StatusGlobal[type] += stacks;
+            if (SpreadDepth > 0) { r.Spread[type] += stacks; return; }
             SourceRec s;
             if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s))
             {
+                r.StatusGlobal[type] += stacks;
                 s.Status[type] += stacks;
                 int k = type * 2 + (StatusOther ? 1 : 0);
                 if (!StatusSeen[k] && Settings.DebugLog.Value)
@@ -386,12 +393,45 @@ namespace DamageTracker
                     Plugin.L.LogInfo("Status " + Names.Status[type] + " first applied through " + (StatusOther ? "ApplyOtherStatusEffects" : "ApplyStatusEffects") + " by " + s.Name);
                 }
             }
-            else if (Ctx != null)
+            else if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type))
+            {
+                r.StatusGlobal[type] += stacks;
                 Ctx.Status[type] += stacks;
-            else if (lastWeapon != null && lastWeaponFrame == Time.frameCount && ByPtr.TryGetValue(lastWeapon.Pointer, out s))
-                s.Status[type] += stacks;
+            }
             else
-                Pending[type] += stacks;
+            {
+                r.StatusGlobal[type] += stacks;
+                Loose[type] += stacks;
+                if (Ctx != null) LogOnce("mismatch:" + Ctx.Name + type, "Status " + Names.Status[type] + " arrived inside " + Ctx.Name + " (" + (Ctx.Type >= 0 ? Names.Damage[Ctx.Type] : "any") + ") and was not credited to it");
+            }
+        }
+
+        public static void SpreadEnter() { Hit(Hk.Spread); SpreadDepth++; }
+        public static void SpreadLeave() { if (SpreadDepth > 0) SpreadDepth--; }
+
+        // An enemy froze. Counted here and not from the apply call, because the apply call also fires for
+        // enemies that were already frozen, and cold build up freezes enemies without any apply call of its own.
+        public static void FreezeStarted(bool already)
+        {
+            var r = Run;
+            if (r == null) return;
+            Hit(Hk.Freeze);
+            if (already) return;
+            r.Frozen++;
+            SourceRec s;
+            if (StatusCtx != null && ByPtr.TryGetValue(StatusCtx.Pointer, out s)) s.Frozen++;
+            else if (Ctx != null) Ctx.Frozen++;
+        }
+
+        // Damage a weapon dealt, split by the damage type it had at that moment. An overclock can change the type
+        // mid run, so the split is kept per hit and not read from the final type.
+        public static void WeaponDamage(WeaponHandler h, double dmg)
+        {
+            var s = Weapon(h);
+            if (s == null || dmg <= 0) return;
+            int t;
+            try { t = Names.Dmg(h.DamageType); } catch (Exception) { return; }
+            s.Dmg[t] += dmg;
         }
 
         // Some weapons are two handlers: one carries the damage and the other does the crit rolls. The second shows
@@ -452,17 +492,7 @@ namespace DamageTracker
             StatusOther = f.Other;
         }
 
-        public static void WeaponStatus(WeaponHandler h)
-        {
-            var s = Weapon(h);
-            if (s == null) return;
-            lastWeapon = h;
-            lastWeaponFrame = Time.frameCount;
-            for (int i = 1; i < 7; i++)
-            {
-                if (Pending[i] > 0) { s.Status[i] += Pending[i]; Pending[i] = 0; }
-            }
-        }
+        public static void WeaponStatus(WeaponHandler h) => Weapon(h);
 
         // ---- refresh and snapshots ------------------------------------------------------------
 
@@ -515,10 +545,11 @@ namespace DamageTracker
                 {
                     float age = Math.Max(1f, Clock - s.First);
                     s.Dps = s.Total / age;
+                    if (s.Kind == Kind.Dot && s.Type >= 0) s.Dmg[s.Type] = s.Total;
                     if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct)
                     {
                         double known = 0;
-                        for (int k = 1; k < 7; k++) known += s.Status[k];
+                        for (int k = 1; k < Names.StatusEnd; k++) known += s.Status[k];
                         s.Stacks = known;
                         s.StackRate = known / age;
                     }
@@ -574,11 +605,19 @@ namespace DamageTracker
                   .Append(" gameTime=").Append(time.ToString("0")).Append(" ourDps=").Append(Fmt.Num(s.Total / Math.Max(1f, Clock - s.First)));
             }
             sb.Append(" | zoneDamageCredits=").Append(zoneCredit).Append(" projectileDamageCredits=").Append(projCredit);
+            // Damage by type according to the ledger, against what the per source split adds up to.
+            for (int t = 0; t < 6; t++)
+            {
+                double led = Cat[0, t] + Cat[2, t] + Cat[3, t], mine = 0;
+                foreach (var s in r.Sources) if (s.Kind != Kind.Dot && s.Kind != Kind.Hazard) mine += s.Dmg[t];
+                if (led > 0 || mine > 0) sb.Append(" | typeCheck ").Append(Names.Damage[t]).Append(" ledger=").Append(Fmt.Num(led)).Append(" sources=").Append(Fmt.Num(mine));
+            }
+            sb.Append(" | spread=").Append(Fmt.Num(r.Spread[4])).Append('/').Append(Fmt.Num(r.Spread[5])).Append(" noSource=").Append(Fmt.Num(Loose[1] + Loose[2] + Loose[3] + Loose[4] + Loose[5])).Append(" frozen=").Append(Fmt.Num(r.Frozen));
             foreach (var s in r.Sources)
             {
                 if (s.Kind != Kind.Weapon || s.Stacks <= 0) continue;
                 double ours = 0;
-                for (int k = 1; k < 7; k++) ours += s.Status[k];
+                for (int k = 1; k < Names.StatusEnd; k++) ours += s.Status[k];
                 sb.Append(" | statusCheck ").Append(s.Name).Append(" game=").Append(Fmt.Num(s.Stacks)).Append(" typed=").Append(Fmt.Num(ours));
             }
             Plugin.L.LogInfo(sb.ToString());

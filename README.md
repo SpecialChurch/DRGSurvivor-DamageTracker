@@ -15,6 +15,9 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Calculations all match how the game calculates existing damage tracking, so DPS and Damage Total values in-game and on the mod should always match.
 - Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
 - Actual effective rate for crits and super crits are counted per weapon.
+- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. Status bars are split by status the same way.
+- Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
+- A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies.
 
 ### How non-Native Damage Tracking is Sourced
 - **Bosco:** everything Bosco does goes to one "Bosco" source.
@@ -27,7 +30,8 @@ Opens automatically at the end of a run to display a timeline of the run's damag
 - Click a source to see its details, click its colored box to hide its line.
 - Mouse wheel over the graph zooms, click the graph to pin a moment, click a depth label or a stage row to zoom to that stage.
 - Tabs switch the graph between total damage, DPS and status applied. Left and Right change run.
-- Hover event markers to see weapons, upgrades, overclocks, damage type changes and artifacts as they happened.
+- Milestones run from a label strip down through the graph: weapons, level ups, overclocks, artifacts, objectives, bosses and the drop pod. Hover one to see everything that happened at that moment. Hover a source in the table to highlight its line and the milestones that mention it.
+- Sources of the same damage type get lighter and darker versions of the type color so their lines can be told apart.
 - Threat level per depth is tracked and shown on the timeline.
 Each run is saved as a small JSON file in the game's persistent data folder, under `DamageTracker/runs` (on Windows, inside `AppData\LocalLow` in the game's own folder). Old runs are pruned to the number set in History settings. Nothing is exported or uploaded.
 
@@ -92,7 +96,7 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
 - Weapon totals and DPS come straight from the game's weapon tracking.
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
-- Status comes from the game's status handler, crits from its crit roll.
+- Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon comes from the weapon's own damage tracking and the type it had at the time; the debug log compares that against the game's per type totals (`typeCheck`).
 - Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them.
 
 ## Debug Log

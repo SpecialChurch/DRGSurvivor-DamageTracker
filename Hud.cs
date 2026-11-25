@@ -68,6 +68,36 @@ namespace DamageTracker
             GUI.color = old;
         }
 
+        // A bar colored by what the damage was made of: one segment per damage type, as wide as that type's share.
+        // dmg holds the damage per type. With nothing recorded the bar is a single color from the fallback type.
+        public static void TypedBar(Rect bar, double[] dmg, int fallbackType, Color fallback, float alpha)
+        {
+            double sum = 0;
+            if (dmg != null) for (int t = 0; t < 6; t++) sum += dmg[t];
+            int parts = 0, only = -1;
+            if (sum > 0) for (int t = 0; t < 6; t++) if (dmg[t] > 0 && dmg[t] / sum >= 0.004) { parts++; only = t; }
+            if (parts <= 1)
+            {
+                int ty = parts == 1 ? only : fallbackType;
+                if (ty >= 0) Gradient(bar, ty, alpha);
+                else { fallback.a = alpha * 0.8f; Fill(bar, fallback); }
+                return;
+            }
+            float x = bar.x, end = bar.xMax;
+            for (int t = 0; t < 6; t++)
+            {
+                if (dmg[t] <= 0 || dmg[t] / sum < 0.004) continue;
+                float w = (float)(bar.width * dmg[t] / sum);
+                float xe = Mathf.Min(end, x + w);
+                if (xe - x >= 0.5f)
+                {
+                    Gradient(new Rect(x, bar.y, xe - x, bar.height), t, alpha);
+                    if (x > bar.x + 0.5f) Fill(new Rect(x, bar.y, 1f, bar.height), new Color(0f, 0f, 0f, 0.55f));
+                }
+                x = xe;
+            }
+        }
+
         // ---- lines ------------------------------------------------------------------------------
         // Drawn with the GPU line batch when it is available, since a rotated one pixel texture breaks up at
         // shallow and steep angles. If the batch cannot be set up it falls back to rotated bars.
@@ -100,17 +130,19 @@ namespace DamageTracker
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void GlSegment(Vector2 a, Vector2 b, Color c, float w, float h)
+        // The pixel matrix in OnGUI has its origin at the top left here, the same as the GUI, so points go in as they are.
+        // (Flipping them with the screen height drew the whole graph upside down in 0.3.6.)
+        private static void GlSegment(Vector2 a, Vector2 b, Color c, float w)
         {
             var d = b - a;
             float len = d.magnitude;
             if (len < 0.001f) return;
             var n = new Vector2(-d.y, d.x) * (w * 0.5f / len);
             GL.Color(c);
-            GL.Vertex3(a.x + n.x, h - (a.y + n.y), 0f);
-            GL.Vertex3(a.x - n.x, h - (a.y - n.y), 0f);
-            GL.Vertex3(b.x - n.x, h - (b.y - n.y), 0f);
-            GL.Vertex3(b.x + n.x, h - (b.y + n.y), 0f);
+            GL.Vertex3(a.x + n.x, a.y + n.y, 0f);
+            GL.Vertex3(a.x - n.x, a.y - n.y, 0f);
+            GL.Vertex3(b.x - n.x, b.y - n.y, 0f);
+            GL.Vertex3(b.x + n.x, b.y + n.y, 0f);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -132,8 +164,7 @@ namespace DamageTracker
                     if (GlBegin())
                     {
                         began = true;
-                        float h = Screen.height;
-                        for (int i = 1; i < n; i++) GlSegment(p[i - 1], p[i], c, w, h);
+                        for (int i = 1; i < n; i++) GlSegment(p[i - 1], p[i], c, w);
                         GlEnd();
                         return;
                     }
@@ -266,7 +297,7 @@ namespace DamageTracker
 
     internal static class Hud
     {
-        private struct Row { public string Name, Total, Dps, Pct, Crit; public float Fill; public Color Col; public int Type; public Icon Icon; }
+        private struct Row { public string Name, Total, Dps, Pct, Crit; public float Fill; public Color Col; public int Type; public Icon Icon; public double[] Mix; }
         private struct StatRow { public string Name, Stacks, Rate; public float[] Seg; public Icon Icon; }
 
         private static readonly Row[] Rows = new Row[24];
@@ -292,15 +323,6 @@ namespace DamageTracker
             }
             Draw();
             Perf.Add(Sec.HudDraw, t);
-        }
-
-        // Draws sample rows through the normal text path, for the benchmark in Probe.
-        public static void BenchText(int rows)
-        {
-            var st = Styles;
-            if (st.Body == null) return;
-            for (int i = 0; i < rows; i++)
-                st.Draw(new Rect(10, 10 + i * 8, 400, 20), "Slither Drones   1,234,567   2,591   96%", st.Body, st.BodyD);
         }
 
         // Builds the text styles ahead of the first run, so fonts are looked up in the menu and not at run start.
@@ -332,9 +354,11 @@ namespace DamageTracker
                 var s = Sorted[i];
                 double v = byDps ? s.Dps : s.Total;
                 double pct = total > 0 ? s.Total / total * 100 : 0;
+                var mix = Rows[i].Mix ?? new double[6];
+                Array.Copy(s.Dmg, mix, 6);
                 Rows[i] = new Row
                 {
-                    Name = s.Name, Col = s.Color, Type = s.Type, Icon = IconFor(s), Total = Fmt.Num(s.Total), Dps = Fmt.Num(s.Dps), Pct = Fmt.Pct(pct),
+                    Mix = mix, Name = s.Name, Col = s.Color, Type = s.Type, Icon = IconFor(s), Total = Fmt.Num(s.Total), Dps = Fmt.Num(s.Dps), Pct = Fmt.Pct(pct),
                     Fill = share ? (float)(pct / 100) : top > 0 ? (float)(v / top) : 0,
                     Crit = s.Kind == Kind.Weapon && s.Hits > 0 ? Fmt.Pct(s.Crits * 100.0 / s.Hits) + (s.Supers > 0 ? " (" + Fmt.Pct(s.Supers * 100.0 / s.Hits) + ")" : "") : ""
                 };
@@ -364,12 +388,15 @@ namespace DamageTracker
             for (int i = 0; i < nStat; i++)
             {
                 var s = list[i];
+                // The bar length is the weapon's rate. Its colors are the mix of statuses we could type, scaled to the
+                // game's own total. Grey is used only when none of its applications could be typed at all.
                 double known = 0;
-                for (int k = 1; k < 7; k++) known += s.Status[k];
-                double denom = System.Math.Max(s.Stacks, known), len = System.Math.Min(1.0, s.StackRate / top);
+                for (int k = 1; k < Names.StatusEnd; k++) known += s.Status[k];
+                double len = System.Math.Min(1.0, s.StackRate / top);
                 var seg = SRows[i].Seg ?? new float[7];
-                for (int k = 1; k < 7; k++) seg[k] = (float)(s.Status[k] / denom * len);
-                seg[0] = (float)(System.Math.Max(0, s.Stacks - known) / denom * len); // applications we could not type
+                System.Array.Clear(seg, 0, 7);
+                if (known > 0) for (int k = 1; k < Names.StatusEnd; k++) seg[k] = (float)(s.Status[k] / known * len);
+                else seg[0] = (float)len;
                 SRows[i] = new StatRow { Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Seg = seg, Icon = IconFor(s) };
             }
         }
@@ -417,9 +444,7 @@ namespace DamageTracker
             {
                 var r = Rows[i];
                 Gfx.Fill(new Rect(x, y, w, bh), new Color(0f, 0f, 0f, 0.25f));
-                var bar = new Rect(x, y, w * Mathf.Clamp01(r.Fill), bh);
-                if (r.Type >= 0) Gfx.Gradient(bar, r.Type, 0.85f);
-                else { var c = r.Col; c.a = 0.7f; Gfx.Fill(bar, c); }
+                Gfx.TypedBar(new Rect(x, y, w * Mathf.Clamp01(r.Fill), bh), r.Mix, r.Type, r.Col, 0.85f);
                 float right = x + w - 4;
                 if (cCrit > 0) { st.Draw(new Rect(right - cCrit, y, cCrit, bh), r.Crit, st.Num, st.NumD); right -= cCrit; }
                 if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, bh), r.Pct, st.Num, st.NumD); right -= cPct; }

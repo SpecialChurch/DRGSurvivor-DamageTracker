@@ -20,6 +20,8 @@ namespace DamageTracker
         public float First;
         public long Hits, Crits, Supers;
         public double[] Status = new double[7]; // our per type split of this weapon's applications
+        public double[] Dmg = new double[6];    // damage split by damage type, for the colored bars
+        public double Frozen;                   // enemies this source froze
         public double Stacks, StackRate;        // the game's exact totals for this weapon
 
         // live only
@@ -52,6 +54,8 @@ namespace DamageTracker
         public long Rolls, Crits, Supers;
         public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
         public double[] StatusGlobal = new double[7];
+        public double[] Spread = new double[7];   // statuses that jumped to nearby enemies, credited to nobody
+        public double Frozen;                     // enemies frozen
         public List<SourceRec> Sources = new();
         public List<Sample> Samples = new();
         public List<Ev> Events = new();
@@ -71,7 +75,10 @@ namespace DamageTracker
         };
 
         private static Color C(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
-        public static readonly string[] Status = { "None", "Slow", "Stun", "Burn", "Electrocute", "Corrode", "Frozen" };
+        // Slow is the game's name for the cold status. Frozen (index 6) is not a status row: it is the count of
+        // enemies that actually froze, kept as its own number. Status rows and bars use indices 1 to 5.
+        public static readonly string[] Status = { "None", "Cold", "Stun", "Burn", "Electrocute", "Corrode", "Frozen" };
+        public const int StatusEnd = 6;
         // Each status uses the gradient of the damage type it belongs to (-1 = unknown, flat gray).
         public static readonly int[] StatusType = { -1, 1, 0, 2, 5, 3, 1 };
         public static readonly Color[] StatusColor =

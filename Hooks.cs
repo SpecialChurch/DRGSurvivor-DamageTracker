@@ -162,7 +162,15 @@ namespace DamageTracker
         [HarmonyPatch(typeof(WeaponHandler), "TrackDamage")]
         private static class WeaponDamage
         {
-            private static void Postfix(WeaponHandler __instance) { long t = Perf.T(); Tracker.Weapon(__instance); Perf.Add(Sec.Weapon, t); }
+            // __args instead of a typed parameter: the damage argument is read as a number whatever width the bindings give it.
+            private static void Postfix(WeaponHandler __instance, object[] __args)
+            {
+                long t = Perf.T();
+                double dmg = 0;
+                try { if (__args != null && __args.Length > 0 && __args[0] != null) dmg = Convert.ToDouble(__args[0]); } catch (Exception) { }
+                Tracker.WeaponDamage(__instance, dmg);
+                Perf.Add(Sec.Weapon, t);
+            }
         }
 
         [HarmonyPatch(typeof(WeaponHandler), "OnDestroy")]
@@ -175,6 +183,29 @@ namespace DamageTracker
         private static class StatusApply
         {
             private static void Postfix(EStatusEffect __0, int __1) { long t = Perf.T(); Tracker.StatusApplied(Names.Stat(__0), __1); Perf.Add(Sec.Status, t); }
+        }
+
+        // Electrocute and corrode jump from an enemy to its neighbors. Those applications happen inside the apply
+        // call of whatever hit the first enemy, so they are marked and not credited to that weapon.
+        [HarmonyPatch]
+        private static class StatusSpread
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "AttemptElectroSpread", "AttemptCorrodeSpread");
+            private static void Prefix() => Tracker.SpreadEnter();
+            private static void Finalizer() => Tracker.SpreadLeave();
+        }
+
+        // An enemy starts to freeze. Read before the method runs, so an enemy that is already frozen is not counted again.
+        [HarmonyPatch]
+        private static class Freeze
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "DoFreeze");
+            private static void Prefix(StatusEffectHandler __instance)
+            {
+                bool already = false;
+                try { already = __instance.IsFrozen; } catch (Exception) { }
+                Tracker.FreezeStarted(already);
+            }
         }
 
         // Statuses applied while a weapon's apply method runs are credited to that weapon, per type. The extra
