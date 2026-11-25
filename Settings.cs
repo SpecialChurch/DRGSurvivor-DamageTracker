@@ -29,7 +29,7 @@ namespace DamageTracker
         public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
 
-        public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons, SmoothLines;
+        public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons, SmoothLines, HideEmptySources;
         public static ConfigEntry<int> KeepRuns, SampleSeconds;
 
         public static void Bind(ConfigFile c)
@@ -85,6 +85,7 @@ namespace DamageTracker
             KeepRuns = Add(c, History, "KeepRuns", 50, "Number of saved runs to keep.", new AcceptableValueRange<int>(5, 200));
             SampleSeconds = Add(c, History, "SampleSeconds", 2, "Seconds between timeline samples in saved runs.", new AcceptableValueRange<int>(1, 10));
             ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show icons next to source names in the run review.");
+            HideEmptySources = Add(c, History, "HideEmptySources", true, "Leave sources that did no damage and applied no status out of the run review, such as the second half of a weapon the game tracks in two parts.");
             SmoothLines = Add(c, History, "SmoothLines", true, "Draw the review graph lines with the GPU line batch. Turn off if the lines look broken.");
         }
 

@@ -153,7 +153,9 @@ namespace DamageTracker
             return false;
         }
 
-        private static bool Used(SourceRec s) => s.Total > 0 || s.Stacks > 0;
+        private static bool hideShown = true;
+
+        private static bool Used(SourceRec s) => !Settings.HideEmptySources.Value || s.Total > 0 || s.Stacks > 0;
 
         private static void Prepare(Run run)
         {
@@ -305,6 +307,7 @@ namespace DamageTracker
                 return;
             }
             var run = runs[Mathf.Clamp(idx, 0, runs.Count - 1)];
+            if (hideShown != Settings.HideEmptySources.Value) { hideShown = Settings.HideEmptySources.Value; shown = null; }
             if (shown != run) Prepare(run);
 
             float x = m;
