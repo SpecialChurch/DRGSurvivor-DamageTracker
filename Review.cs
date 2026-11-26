@@ -1100,7 +1100,7 @@ namespace DamageTracker
                 string text = Txt.Clip(EvLabel(cl.Named), 22) + (cl.NamedCount > 1 ? "  +" + (cl.NamedCount - 1) : "");
                 var piv = new Vector2(cl.X - 3 * u, lane.y - 4 * u);
                 var saved = GUI.matrix;
-                GUIUtility.RotateAroundPivot(-35f, piv);
+                GuiXform.RotateAroundPivot(-35f, piv);
                 T(new Rect(piv.x, piv.y - 16 * u, 260 * u, 16 * u), text, 12, j == hoverCl ? Color.white : Txt.Main);
                 GUI.matrix = saved;
             }

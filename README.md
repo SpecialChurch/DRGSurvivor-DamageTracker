@@ -85,6 +85,13 @@ Grouped into General, Layout, Columns, Text, Status and History. They show up in
 ## Fonts
 The game can't load font files at runtime, so bundling fonts didn't work (tried up to 0.3.9). Since 0.5.0 the mod borrows the game's own Rift Soft Bold and Acumin Pro Condensed once the game has loaded them, and falls back to Unity's default font until then. `UseGameFonts` in the Text settings turns it off. The log says `Using the game font ...` when it finds them.
 
+## Stripped Engine Methods
+IL2CPP drops engine C# methods the game itself never calls, and BepInEx's generated interop only lists what's left. Game 1.2.4p (Unity 6000.4.7f1, Nov 2026) lost several the mod used, so 0.5.0 failed with `MissingMethodException` on every install that had updated. Since 0.5.1 the mod calls only methods that still exist in the bindings. Two kinds of stripped method get stand-ins in `Stripped.cs`:
+- The `GUIStyle.font` and `.clipping` setters and the GL matrix calls go straight to the engine's native functions, which are still in `UnityPlayer.dll`. Each style setter is checked with its getter. If a check fails, the log says so and text uses Unity's default font or clipping. If the GL calls are missing, graphs draw as bars.
+- `RotateAroundPivot`, `BeginClip`, `Sprite.textureRect`, `RenderTexture.GetTemporary(w, h, depth, format)` and the `Mathf` constants are rebuilt from methods that are still there.
+
+After a game update, build against the regenerated `BepInEx/interop` to catch new gaps: each stripped method shows up as a compile error.
+
 ## Project Layout
 | File | What it does |
 | --- | --- |
@@ -100,6 +107,7 @@ The game can't load font files at runtime, so bundling fonts didn't work (tried 
 | `Fonts.cs` | Finds the game's fonts once they're loaded |
 | `History.cs` | Saving, loading and pruning run files |
 | `Perf.cs` | Timing and error counting for the debug log |
+| `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
 | `package.ps1`, `package.bat` | Build and zip for r2modman |
 | `manifest.json`, `icon.png` | Thunderstore package info |
 

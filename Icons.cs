@@ -195,12 +195,13 @@ namespace DamageTracker
             if (sp == null) return null;
             var tex = sp.texture;
             if (tex == null) return null;
-            var tr = SpriteRect(sp);
+            float tw = tex.width, th = tex.height;
+            var tr = SpriteRect(sp, tw, th);
             int w = Mathf.RoundToInt(tr.width), h = Mathf.RoundToInt(tr.height);
             if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null;
-            float tw = tex.width, th = tex.height;
             var prev = RenderTexture.active;
-            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+            // GetTemporary(w, h, depth, format) is stripped; this descriptor asks for the same texture.
+            var rt = RenderTexture.GetTemporary(new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 0, 1, RenderTextureReadWrite.Default));
             try
             {
                 Graphics.Blit(tex, rt, new Vector2(tr.width / tw, tr.height / th), new Vector2(tr.x / tw, tr.y / th));
@@ -239,24 +240,13 @@ namespace DamageTracker
             t.Apply();
         }
 
-        // Where the sprite sits in its texture. textureRect is missing from some installs' bindings, so each
-        // property is read in its own method and the plain rect is the fallback.
-        private static bool noTextureRect;
-
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static Rect TextureRectOf(Sprite sp) => sp.textureRect;
-
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static Rect PlainRectOf(Sprite sp) => sp.rect;
-
-        private static Rect SpriteRect(Sprite sp)
+        // Where the sprite sits in its texture, in pixels. Sprite.textureRect is stripped from game 1.2.4p; the outer UVs
+        // cover the same area (they are how Unity computes it), scaled by the texture size. The plain rect is the fallback.
+        private static Rect SpriteRect(Sprite sp, float texW, float texH)
         {
-            if (!noTextureRect)
-            {
-                try { return TextureRectOf(sp); }
-                catch (MissingMethodException) { noTextureRect = true; Plugin.L.LogInfo("Sprite.textureRect is not available here, using Sprite.rect"); }
-            }
-            return PlainRectOf(sp);
+            var uv = sp.GetOuterUVs(); // x, y = min corner; z, w = max corner
+            var r = new Rect(uv.x * texW, uv.y * texH, (uv.z - uv.x) * texW, (uv.w - uv.y) * texH);
+            return r.width >= 1f && r.height >= 1f ? r : sp.rect;
         }
 
         // ---- finding the game sprites by name ------------------------------------------------------
@@ -338,7 +328,7 @@ namespace DamageTracker
             var p = new float[n * 4];
             for (int i = 0; i < n * 2; i++)
             {
-                float a = -Mathf.PI / 2 + i * Mathf.PI / n, r = i % 2 == 0 ? ro : ri;
+                float a = -MathC.Pi / 2 + i * MathC.Pi / n, r = i % 2 == 0 ? ro : ri;
                 p[i * 2] = cx + Mathf.Cos(a) * r; p[i * 2 + 1] = cy + Mathf.Sin(a) * r;
             }
             return new[] { Poly(false, p) };
@@ -349,7 +339,7 @@ namespace DamageTracker
             var list = new Prim[n];
             for (int i = 0; i < n; i++)
             {
-                float a = phase + i * Mathf.PI * 2 / n;
+                float a = phase + i * MathC.Pi * 2 / n;
                 list[i] = Seg(cx + Mathf.Cos(a) * r0, cy + Mathf.Sin(a) * r0, cx + Mathf.Cos(a) * r1, cy + Mathf.Sin(a) * r1, w);
             }
             return list;
@@ -385,7 +375,7 @@ namespace DamageTracker
                 case Ico.Level: return new[] { Seg(3.2f, 9.6f, 8, 4.8f, 2.4f), Seg(8, 4.8f, 12.8f, 9.6f, 2.4f), Seg(3.2f, 13.6f, 8, 8.8f, 2.4f), Seg(8, 8.8f, 12.8f, 13.6f, 2.4f) };
                 case Ico.Threat: return new[] { Poly(false, 8, 1.2f, 15.2f, 14.4f, 0.8f, 14.4f), Seg(8, 5.8f, 8, 9.8f, 1.7f, true), Disc(8, 12.1f, 1f, true) };
                 case Ico.Swap: return new[] { Seg(2.4f, 5.2f, 12.6f, 5.2f, 2f), Seg(9.8f, 2.4f, 12.8f, 5.2f, 2f), Seg(9.8f, 8f, 12.8f, 5.2f, 2f), Seg(13.6f, 10.8f, 3.4f, 10.8f, 2f), Seg(6.2f, 8f, 3.2f, 10.8f, 2f), Seg(6.2f, 13.6f, 3.2f, 10.8f, 2f) };
-                case Ico.Crit: return Join(new[] { Disc(8, 8, 1.9f) }, Rays(8, 8, 3.2f, 7.4f, 8, 1.9f, Mathf.PI / 8));
+                case Ico.Crit: return Join(new[] { Disc(8, 8, 1.9f) }, Rays(8, 8, 3.2f, 7.4f, 8, 1.9f, MathC.Pi / 8));
                 case Ico.SuperCrit: return Join(new[] { Ring(8, 8, 6.2f, 1.9f), Disc(8, 8, 1.6f) }, Rays(8, 8, 2.8f, 4.6f, 4, 1.8f, 0f));
                 case Ico.Dot: return new[] { Ring(8, 8.6f, 5.8f, 2f), Seg(8, 8.6f, 8, 5.2f, 1.7f), Seg(8, 8.6f, 10.6f, 10.2f, 1.7f), Seg(6.4f, 1.6f, 9.6f, 1.6f, 1.8f) };
                 case Ico.Spread: return new[] { Seg(8, 8, 2.8f, 2.8f, 1.8f), Seg(8, 8, 13.2f, 2.8f, 1.8f), Seg(8, 8, 2.8f, 13.2f, 1.8f), Seg(8, 8, 13.2f, 13.2f, 1.8f), Seg(2.4f, 6, 2.4f, 2.4f, 1.8f), Seg(2.4f, 2.4f, 6, 2.4f, 1.8f), Seg(13.6f, 10, 13.6f, 13.6f, 1.8f), Seg(13.6f, 13.6f, 10, 13.6f, 1.8f) };

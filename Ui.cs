@@ -15,36 +15,9 @@ namespace DamageTracker
         public static readonly Color Amber = new Color(0.96f, 0.64f, 0.12f), AmberTop = new Color(0.97f, 0.70f, 0.24f), AmberLow = new Color(0.85f, 0.53f, 0.06f);
         public static readonly Color Ink = new Color(0.10f, 0.07f, 0.02f);
 
-        // GUI.DrawTexture has several overloads and which ones exist in the generated game bindings depends on
-        // the install. A missing one throws MissingMethodException when the calling method is first compiled, so
-        // each overload lives in its own method and the first one that works is remembered.
-        private static int drawMode;
-
-        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw2(Rect r, Texture t) => GUI.DrawTexture(r, t);
-        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw4(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true);
-        [MethodImpl(MethodImplOptions.NoInlining)] private static void Draw5(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true, 0f);
-
-        public static void Tex(Rect r, Texture t)
-        {
-            for (; ; )
-            {
-                try
-                {
-                    switch (drawMode)
-                    {
-                        case 0: Draw2(r, t); return;
-                        case 1: Draw4(r, t); return;
-                        default: Draw5(r, t); return;
-                    }
-                }
-                catch (MissingMethodException)
-                {
-                    if (drawMode >= 2) throw;
-                    drawMode++;
-                    Plugin.L.LogWarning("GUI.DrawTexture overload not available in this install, using alternative " + drawMode);
-                }
-            }
-        }
+        // The 5 argument GUI.DrawTexture is the one the shorter overloads call into, so stripping keeps it. The 2 and 4
+        // argument versions are gone from game 1.2.4p.
+        public static void Tex(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true, 0f);
 
         public static void Tex(Rect r, Texture t, Color c)
         {
@@ -179,6 +152,11 @@ namespace DamageTracker
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool GlBegin()
         {
+            if (!GlMatrix.Available)
+            {
+                Plugin.L.LogWarning("GPU line drawing is not available (GL matrix calls are missing), using bars");
+                return false;
+            }
             if (glMat == null)
             {
                 var sh = Shader.Find("Hidden/Internal-Colored");
@@ -194,8 +172,8 @@ namespace DamageTracker
                 glMat = m;
             }
             glMat.SetPass(0);
-            GL.PushMatrix();
-            GL.LoadPixelMatrix();
+            GlMatrix.Push();
+            GlMatrix.LoadPixelMatrix();
             GL.Begin(7); // quads
             return true;
         }
@@ -230,7 +208,7 @@ namespace DamageTracker
         private static void GlEnd()
         {
             GL.End();
-            GL.PopMatrix();
+            GlMatrix.Pop();
         }
 
         private static bool UseGl => Settings.SmoothLines.Value && !glBroken;
@@ -239,7 +217,7 @@ namespace DamageTracker
         {
             glBroken = true;
             Plugin.L.LogWarning("GPU line drawing is not available, using bars: " + e.Message);
-            if (began) { try { GL.PopMatrix(); } catch (Exception) { } }
+            if (began) { try { GlMatrix.Pop(); } catch (Exception) { } }
         }
 
         // A connected line through the first n points. on/off above zero make it dashed, with the pattern running on
@@ -327,9 +305,9 @@ namespace DamageTracker
         public static void Stripes(Rect r, Color a, Color b)
         {
             Fill(r, b);
-            GUI.BeginClip(r);
+            GuiXform.BeginClip(r);
             var saved = GUI.matrix;
-            GUIUtility.RotateAroundPivot(-45f, Vector2.zero);
+            GuiXform.RotateAroundPivot(-45f, r.position); // the clip's top left corner, in screen coordinates
             float step = Mathf.Max(6f, r.height * 0.6f), len = r.width + r.height;
             var old = GUI.color;
             GUI.color = a;
@@ -337,7 +315,7 @@ namespace DamageTracker
                 Tex(new Rect(x, -len, step, len * 2f), Texture2D.whiteTexture);
             GUI.color = old;
             GUI.matrix = saved;
-            GUI.EndClip();
+            GuiXform.EndClip();
         }
 
         // After a drawing error: put the GUI state back so the next frame starts clean.
@@ -362,7 +340,7 @@ namespace DamageTracker
             float len = d.magnitude;
             if (len < 0.01f) return;
             var saved = GUI.matrix;
-            GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, a);
+            GuiXform.RotateAroundPivot(Mathf.Atan2(d.y, d.x) * MathC.Rad2Deg, a);
             Fill(new Rect(a.x, a.y - w * 0.5f, len, w), c);
             GUI.matrix = saved;
         }
@@ -420,8 +398,9 @@ namespace DamageTracker
 
         private static GUIStyle Make(Font f, int size, TextAnchor a, Color c)
         {
-            var s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = false, clipping = TextClipping.Clip };
-            if (f != null) s.font = f;
+            var s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = false };
+            StyleProps.SetClipping(s, TextClipping.Clip);
+            StyleProps.SetFont(s, f);
             s.normal.textColor = c;
             return s;
         }
@@ -497,9 +476,9 @@ namespace DamageTracker
             size = Mathf.Clamp(size, 6, 200);
             int key = (face << 28) | ((int)a << 20) | ((wrap ? 1 : 0) << 19) | size;
             if (Cache.TryGetValue(key, out var s)) return s;
-            s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = wrap, clipping = TextClipping.Overflow };
-            var f = face == Head ? GameFonts.Head : GameFonts.Body;
-            if (f != null) s.font = f;
+            s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = wrap };
+            StyleProps.SetClipping(s, TextClipping.Overflow);
+            StyleProps.SetFont(s, face == Head ? GameFonts.Head : GameFonts.Body);
             s.normal.textColor = Color.white;
             s.padding.left = 0; s.padding.right = 0; s.padding.top = 0; s.padding.bottom = 0;
             Cache[key] = s;
