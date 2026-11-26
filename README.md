@@ -4,7 +4,9 @@ Author: Turtle-12
 A mod to add an in-run damage meter for Deep Rock Galactic: Survivor. The whole mod is read only, modifies no values, and achievements should still function. 
 The game itself already tracks DPS and damage values for weapons, but does not offer the granularity I wanted. This provides a classic DPS tracker experience in real-time while playing, helping you determine where status application and damage is being sourced from, and what is being effective in your build. 
 
-There is also a timeline view at the end of the run, because I like data and it looks sick.
+There is also a two page review at the end of the run, because I like data and it looks sick.
+
+It borrows the game's own look where it can: its damage type and HUD icons, its fonts (Rift Soft Bold and Acumin Pro Condensed), the dark fade behind its HUD and the hazard stripe bracket. Icons the game doesn't have are drawn in the same flat white style so they sit next to the real ones.
 
 _Built for BepInEx 6 (IL2CPP) and installed through r2modman.
 Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) by tobipolar_
@@ -18,6 +20,8 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which. Status bars are split by status the same way.
 - Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
 - A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies.
+- Each row starts with a chip in its damage type color with the game's icon for that type. Small icons after the name show damage over time and the statuses that source applies. The chips under the header show crit rate, super crit rate, threat and depth.
+- Pause the game and hover a row, a status row or a chip to see what it means and the numbers behind it.
 
 ### How Non-Native Damage Tracking Is Sourced
 - **Bosco:** everything Bosco does goes to one "Bosco" source.
@@ -25,14 +29,20 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
 - **Anything unclaimed so far:** goes to "Other sources" until they have support added to the mod.
 
-## Run Review Page
-Opens automatically at the end of a run to display a timeline of the run's damage and status sources over time.
-- Click a source to see its details, click its colored box to hide its line.
-- Mouse wheel over the graph zooms, click the graph to pin a moment, click a depth label or a stage row to zoom to that stage.
-- Tabs switch the graph between total damage, DPS and status applied. Left and Right change run.
-- Milestones run from a label strip down through the graph: new depths, weapons, level ups, overclocks, damage type changes, artifacts, threat increases, objectives, bosses and the drop pod. Labels are placed by importance, so in a busy stretch the level ups give way first. Hover one to see everything that happened at that moment. Hover a source in the table to highlight its line and the milestones that mention it.
-- Sources of the same damage type get lighter and darker versions of the type color so their lines can be told apart.
-- Threat level per depth is tracked and shown on the timeline.
+## Run Review
+Opens on the end screen, or with F8 from the menu. Two pages, switched with the tabs at the top or Tab.
+
+**Briefing** is the summary:
+- Total damage with a DPS sparkline, then average DPS, run length, max threat and crit rate. Hover any of them for what they mean.
+- Findings: up to five plain sentences worked out from the run (which depth carried it, the main damage type, peak DPS, how fast threat climbed, who applied the most of a status). Hovering one highlights what it's talking about on the graph.
+- Sources, sorted by damage, with the line style each one uses on the graph. Hover for the full breakdown, click to keep that line highlighted. The bar underneath splits every status applied in the run.
+- One graph with three views: cumulative damage, DPS and DPS by damage type. Only the four biggest sources (or the one you're hovering) get color, the rest are grey. Sources that share a damage type get dashed lines. Weapon and artifact names sit slanted above an icon lane, and events close together share one icon with a count on it. The orange ribbon under the graph is threat.
+- A card per depth with its DPS, share of the damage, damage type mix, threat and what you picked up there.
+
+**Lanes** puts every source in its own lane on one shared clock, with lanes above for objectives and bosses, loadout changes, level ups and threat, and a stacked total by type at the bottom. Hovering anywhere shows every lane's value at that moment, so a spike can be traced up to whatever caused it. The header switches between DPS and share of all DPS, and between one scale for every lane and each lane scaled to its own peak.
+
+On both pages: hover anything for details, mouse wheel over a graph zooms, click a depth tag or card to zoom to it, Home resets the zoom. Left and Right change run, Up and Down change the graph, Escape or the review key closes it.
+
 Each run is saved as a small JSON file in the game's persistent data folder, under `DamageTracker/runs` (on Windows, inside `AppData\LocalLow` in the game's own folder). Old runs are pruned to the number set in History settings. Nothing is exported or uploaded.
 
 ## How to Import This as a Local Mod With r2modman
@@ -73,7 +83,7 @@ Grab `ErrorLog.log` too if the game crashed.
 Grouped into General, Layout, Columns, Text, Status and History. They show up in ModMenu, or in the mod's file in the profile's `BepInEx\config` folder. The review key defaults to F8 and works from the menu or the end screen.
 
 ## Fonts
-The HUD uses Unity's default font. Custom fonts were tried up to 0.3.9, but this game's Unity build can't load font files at runtime, so that code and the bundled fonts were removed in 0.4.0. The only real route left is an AssetBundle built in the Unity editor.
+The game can't load font files at runtime, so bundling fonts didn't work (tried up to 0.3.9). Since 0.5.0 the mod borrows the game's own Rift Soft Bold and Acumin Pro Condensed once the game has loaded them, and falls back to Unity's default font until then. `UseGameFonts` in the Text settings turns it off. The log says `Using the game font ...` when it finds them.
 
 ## Project Layout
 | File | What it does |
@@ -84,8 +94,10 @@ The HUD uses Unity's default font. Custom fonts were tried up to 0.3.9, but this
 | `Tracker.cs` | The live run: damage ledger, source attribution, weapon and status tracking |
 | `Hooks.cs` | Every Harmony patch on the game |
 | `Hud.cs` | In-run overlay |
-| `Review.cs` | Post-run review page |
-| `Icons.cs` | Icon copying and damage type icon lookup |
+| `Review.cs` | Post-run review, Briefing and Lanes pages |
+| `Ui.cs` | Drawing helpers shared by both: notched panels, lines, text, tooltips |
+| `Icons.cs` | Game icon lookup and copying, plus the fallback icons drawn in the same style |
+| `Fonts.cs` | Finds the game's fonts once they're loaded |
 | `History.cs` | Saving, loading and pruning run files |
 | `Perf.cs` | Timing and error counting for the debug log |
 | `package.ps1`, `package.bat` | Build and zip for r2modman |
@@ -98,7 +110,7 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
 - Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon: whatever the weapon's total grew by since the last refresh (four times a second) goes to the type it has right then. The debug log compares that against the game's per type totals (`typeCheck`).
 - Enemies frozen are counted when an enemy goes from not frozen to frozen, watched in three places in the game's status code, with a short per-enemy window so one freeze isn't counted twice.
-- Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them.
+- Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They're looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it doesn't hitch. Each one found is logged as `Icon X = game sprite Y`.
 
 ## Debug Log
 On by default for now. It writes a calibration line every 30 seconds of a run and a line the first time each hook fires, so the stuff that needs a specific item to test can be confirmed later. If something looks off, send the whole `LogOutput.log` and the run files.
@@ -106,7 +118,7 @@ On by default for now. It writes a calibration line every 30 seconds of a run an
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
 - Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
-- Damage type icons are matched by sprite name, so some may be missing.
+- Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing
 Branch and open a PR. Make sure `.\package.bat` builds clean first, and bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ). Nothing that allocates or logs per frame.

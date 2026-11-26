@@ -166,6 +166,19 @@ namespace DamageTracker
         // The exact number with commas, for detail views.
         public static string Full(double v) => v.ToString("N0", Inv);
 
+        // Short form for axes and tight spots: 950, 1.2K, 24K, 3.4M, 18M.
+        public static string Short(double v)
+        {
+            double a = Math.Abs(v);
+            if (a >= 1e9) return (v / 1e9).ToString(a >= 1e10 ? "0" : "0.0", Inv) + "B";
+            if (a >= 1e6) return (v / 1e6).ToString(a >= 1e7 ? "0" : "0.0", Inv) + "M";
+            if (a >= 1e3) return (v / 1e3).ToString(a >= 1e4 ? "0" : "0.0", Inv) + "K";
+            return Math.Round(v).ToString("0", Inv);
+        }
+
+        // One decimal under 10%, whole numbers above.
+        public static string Share(double fraction) => fraction * 100 < 10 ? (fraction * 100).ToString("0.0", Inv) + "%" : (fraction * 100).ToString("0", Inv) + "%";
+
         public static string Pct(double v) => v.ToString("0", Inv) + "%";
 
         public static string Time(float s)

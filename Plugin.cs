@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.4.1";
+        public const string Version = "0.5.0";
 
         internal static BepInEx.Logging.ManualLogSource L;
 
@@ -51,7 +51,10 @@ namespace DamageTracker
             long t = Perf.T();
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
+            GameFonts.Tick();
+            t = Perf.T();
             Icons.Pump();
+            Perf.Add(Sec.IconPump, t);
         }
 
         // A drawing error is logged a few times, the GUI state is put back, and that part sits out for two seconds.
@@ -79,7 +82,7 @@ namespace DamageTracker
         private static void Recover(Exception e)
         {
             Gfx.Recover();
-            if (e is Il2CppInterop.Runtime.ObjectCollectedException) Icons.Drop();
+            if (e is Il2CppInterop.Runtime.ObjectCollectedException) { Icons.Drop(); GameFonts.Lost(); }
         }
 
         private void OnApplicationQuit()

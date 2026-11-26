@@ -1,16 +1,19 @@
 // Author: Turtle-12
-// Post run review, styled after the game's report screens. Only shown in the menu or on the end
-// screen, so it costs nothing during a run. While it is open the game's own UI input is paused so
-// clicks cannot reach the buttons behind it.
+// Post run review, two pages. Only shown in the menu or on the end screen, so it costs nothing during a run. While it
+// is open the game's own UI input is paused so clicks cannot reach the buttons behind it.
 //
-//   Click a source: inspect it          Click its colored box: hide or show its line
-//   Hover a source: highlight its line and the milestones that mention it
-//   Mouse wheel over the graph: zoom    Click the graph: pin a moment, click a stage: zoom to it
-//   Left/Right: change run              Up/Down: change graph        1-9: toggle the nth source
-//   Home: reset zoom                    Review key or Escape: close
+//   Briefing: headline, findings worked out from the run, sources, one graph with milestones, and a card per depth.
+//   Lanes:    one lane per source on a shared clock, with lanes for objectives, loadout, level ups and threat.
+//
+//   Hover anything for details           Click a source: keep it highlighted     Wheel over a graph: zoom
+//   Click a depth tag or card: zoom to it Tab or 1 / 2: change page               Left/Right: change run
+//   Up/Down: change graph                 Home: reset zoom                        Review key or Escape: close
+//
+// Everything is laid out on a 1600 x 900 grid and scaled to the screen, text included, so it stays sharp at any size.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using EGameState = GameController.EGameState;
 
@@ -18,50 +21,86 @@ namespace DamageTracker
 {
     internal static class Review
     {
-        private struct Stage { public int Depth; public float T0, T1; public double Dmg; public int Threat; }
-        private struct TipRow { public string Label, Value; public Color Swatch; public bool HasSwatch; }
+        // ---- run data worked out once when a run is shown ------------------------------------------------
 
-        private sealed class Tip
+        private sealed class StageInfo
         {
-            public string Title, Sub, Foot;
-            public Color Accent = new Color(0.96f, 0.64f, 0.12f);
-            public Icon Icon;
-            public readonly List<TipRow> Rows = new();
-
-            public void Add(string label, string value) => Rows.Add(new TipRow { Label = label, Value = value });
-            public void Add(string label, string value, Color swatch) => Rows.Add(new TipRow { Label = label, Value = value, Swatch = swatch, HasSwatch = true });
+            public int Depth, Threat;
+            public float T0, T1;
+            public double Dmg, Dps;
+            public double[] Src;
+            public readonly double[] Type = new double[6];
+            public readonly List<Ev> Loot = new();
+            public string Name, Time, DpsText, Share;
         }
 
-        private static readonly string[] Metrics = { "Total Damage", "DPS (10 Second Window)", "Status Applied" };
-        private static readonly TextStyles Styles = new();
-        private static readonly bool[] Hidden = new bool[64];
-        private static readonly List<Stage> Stages = new();
-        private static Vector2[] pts = new Vector2[512];
+        private sealed class Finding
+        {
+            public Ico Icon;
+            public Color Tint;
+            public string Lead, Rest, Title, Note;
+            public readonly List<string[]> Rows = new();
+            public int Focus = -1;
+            public bool Span;
+            public float A, B;
+        }
+
+        private sealed class Data
+        {
+            public Run Run;
+            public int N, K, Window;
+            public float Interval, Peak, Dur;
+            public int PeakK, MaxThreat;
+            public int[] Order, Sib;
+            public Color[] Col;
+            public float[] T, DpsAll;
+            public float[][] Dps, TypeDps;
+            public double[][] Mix;
+            public double Tracked;
+            public string[] TotalText, SubText;
+            public readonly List<StageInfo> Stages = new();
+            public readonly List<Ev> Evs = new();
+            public readonly List<Finding> Finds = new();
+        }
+
+        private struct Cluster { public float X, X0; public List<Ev> Evs; public Ev Top; public Ev Named; public int NamedCount; }
+
+        // ---- state ------------------------------------------------------------------------------------------
+
         private static List<Run> runs = new();
-        private static int idx, metric, sel = -1, pin = -1, listTop, hoverStage = -1, hoverSrc = -1, rowIndex;
-        private static bool open, clicked, blocking, click, drawn;
+        private static int idx, page, metric, laneMetric, laneScale, srcTop, laneTop, pinned = -1;
+        private static int focusNow = -1, focusNext = -1;
+        private static bool spanNow, spanNext;
+        private static float spanA, spanB, spanNextA, spanNextB;
+        private static bool open, blocking, drawn, clicked, click;
         private static Vector2 clickPos, mouse, cp;
-        private static float wheel, v0, v1;
+        private static float wheel, wh, v0, v1, u, ox, oy;
         private static EGameState prev;
         private static string keyName = "";
         private static KeyCode key = KeyCode.F8;
         private static Run shown;
-        private static int[] order = new int[0];
+        private static Data D;
         private static UnityEngine.EventSystems.EventSystem blocked;
-        private static Tip tip;
-        private static Color[] lineCols = new Color[0];
+        private static TipData tip;
+        private static Rect tipAnchor;
+        private static bool hideShown = true;
+        private static Vector2[] bufA = new Vector2[1024], bufB = new Vector2[1024];
+        private static readonly List<Cluster> clusters = new();
+        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        // One milestone on the timeline. Events within a moment of each other share a marker so their labels do not pile up.
-        private sealed class Mark { public float T; public int Prio; public Color Col; public string Label; public readonly List<Ev> Evs = new(); }
-        private static readonly List<Mark> Marks = new();
-        private static readonly List<float> placedX = new();
+        private static readonly Color PageBg = C(0x071012), PanelBg = C(0x0C1517), RowBg = C(0x0F1A1D), RowHot = C(0x16252A), GreyLine = C(0x2F4247), Threat = C(0xFF6B38);
 
-        private static readonly Color Panelbg = new Color(0.03f, 0.05f, 0.06f, 0.96f);
-        private static readonly Color Amber = new Color(0.96f, 0.64f, 0.12f);
-        private static readonly Color Card = new Color(0.07f, 0.08f, 0.09f, 1f);
-        private static readonly Color Zebra = new Color(1f, 1f, 1f, 0.035f);
+        private static Color C(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
+        private static Color A(Color c, float a) { c.a = a; return c; }
+        private static Rect R(float x, float y, float w, float h) => new Rect(ox + x * u, oy + y * u, w * u, h * u);
+        private static int Fs(float size) => Mathf.Max(7, Mathf.RoundToInt(size * u));
+        private static void T(Rect r, string s, float size, Color c, TextAnchor a = TextAnchor.MiddleLeft, int face = Txt.Body) => Txt.Draw(r, s, face, Fs(size), c, a);
+        private static int Focus => focusNow >= 0 ? focusNow : pinned;
+        private static void ShowTip(TipData t, Rect anchor) { tip = t; tipAnchor = anchor; }
+        private static bool Hot(Rect r) => r.Contains(mouse);
+        private static bool Clicked(Rect r) => click && r.Contains(cp);
 
-        // ---- input ------------------------------------------------------------------------------
+        // ---- input ----------------------------------------------------------------------------------------------
 
         public static void OnGUI()
         {
@@ -79,7 +118,6 @@ namespace DamageTracker
             if (open && e.type == EventType.Repaint)
             {
                 long t = Perf.T();
-                if (Styles.Dirty()) Styles.Build();
                 Draw();
                 drawn = true;
                 Perf.Add(Sec.ReviewDraw, t);
@@ -150,816 +188,1480 @@ namespace DamageTracker
                 case KeyCode.Escape: open = false; return true;
                 case KeyCode.LeftArrow: idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; return true;
                 case KeyCode.RightArrow: idx = Mathf.Max(idx - 1, 0); shown = null; return true;
-                case KeyCode.UpArrow: metric = (metric + Metrics.Length - 1) % Metrics.Length; return true;
-                case KeyCode.DownArrow: metric = (metric + 1) % Metrics.Length; return true;
+                case KeyCode.UpArrow: if (page == 0) metric = (metric + 2) % 3; else laneMetric = 1 - laneMetric; return true;
+                case KeyCode.DownArrow: if (page == 0) metric = (metric + 1) % 3; else laneMetric = 1 - laneMetric; return true;
+                case KeyCode.Tab: page = 1 - page; return true;
+                case KeyCode.Alpha1: page = 0; return true;
+                case KeyCode.Alpha2: page = 1; return true;
                 case KeyCode.Home: v0 = v1 = 0; return true;
             }
-            int n = (int)e.keyCode - (int)KeyCode.Alpha1;
-            if (n >= 0 && n < 9 && n < order.Length && order[n] < Hidden.Length) { Hidden[order[n]] = !Hidden[order[n]]; return true; }
             return false;
         }
 
-        private static bool hideShown = true;
-
         private static bool Used(SourceRec s) => !Settings.HideEmptySources.Value || s.Total > 0 || s.Stacks > 0;
 
-        private static void Prepare(Run run)
-        {
-            shown = run;
-            sel = pin = -1;
-            listTop = 0;
-            v0 = v1 = 0;
-            var list = new List<int>();
-            for (int i = 0; i < run.Sources.Count; i++) if (Used(run.Sources[i])) list.Add(i); // a source that did nothing is not listed
-            order = list.ToArray();
-            Array.Sort(order, (a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
-            Array.Clear(Hidden, 0, Hidden.Length);
-            BuildLineColors(run);
-            BuildMarks(run);
+        // ---- working out the run ------------------------------------------------------------------------------
 
-            Stages.Clear();
+        private static double Cum(Sample s, int i) => i < s.Cum.Length ? s.Cum[i] : 0;
+
+        private static Data Build(Run run)
+        {
+            var d = new Data { Run = run, N = run.Sources.Count, K = run.Samples.Count, Dur = Mathf.Max(1f, run.Duration), MaxThreat = Mathf.Max(15, run.MaxThreat) };
             var smp = run.Samples;
-            int start = 0;
-            for (int i = 1; i <= smp.Count; i++)
-            {
-                if (i < smp.Count && smp[i].Depth == smp[start].Depth) continue;
-                var a = start > 0 ? smp[start - 1] : null;
-                var b = smp[i - 1];
-                Stages.Add(new Stage { Depth = smp[start].Depth, T0 = a != null ? a.T : 0f, T1 = b.T, Dmg = Sum(b) - (a != null ? Sum(a) : 0), Threat = b.Threat });
-                start = i;
-            }
-        }
+            d.T = new float[d.K];
+            for (int k = 0; k < d.K; k++) d.T[k] = smp[k].T;
+            if (d.K > 0) d.Dur = Mathf.Max(d.Dur, d.T[d.K - 1]);
+            d.Interval = d.K > 1 ? Mathf.Max(0.5f, smp[1].T - smp[0].T) : 2f;
+            d.Window = Mathf.Max(1, Mathf.RoundToInt(10f / d.Interval));
 
-        // Sources of the same damage type would all draw in one color, so the biggest keeps it and the next ones
-        // get lighter and darker variants. The box beside each source and its line use the same color.
-        private static void BuildLineColors(Run run)
-        {
-            lineCols = new Color[run.Sources.Count];
-            var byTotal = new List<int>();
-            for (int i = 0; i < lineCols.Length; i++) byTotal.Add(i);
-            byTotal.Sort((a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
-            var seen = new Dictionary<int, int>();
-            foreach (int i in byTotal)
+            var list = new List<int>();
+            for (int i = 0; i < d.N; i++) if (Used(run.Sources[i])) list.Add(i);
+            list.Sort((a, b) => run.Sources[b].Total.CompareTo(run.Sources[a].Total));
+            d.Order = list.ToArray();
+
+            // Sources share a color when they share a damage type, so the second and third of a type get dashed lines.
+            d.Sib = new int[d.N];
+            d.Col = new Color[d.N];
+            d.Mix = new double[d.N][];
+            var seen = new int[7];
+            for (int i = 0; i < d.N; i++)
             {
-                var c = run.Sources[i].Color;
-                int rgb = (Mathf.RoundToInt(c.r * 255) << 16) | (Mathf.RoundToInt(c.g * 255) << 8) | Mathf.RoundToInt(c.b * 255);
-                seen.TryGetValue(rgb, out int n);
-                seen[rgb] = n + 1;
-                Color v;
-                switch (n)
+                var s = run.Sources[i];
+                d.Col[i] = Hud.ChipColor(s);
+                var m = new double[6];
+                double sum = 0;
+                for (int t = 0; t < 6; t++) sum += s.Dmg[t];
+                if (sum > 0) for (int t = 0; t < 6; t++) m[t] = s.Dmg[t] / sum;
+                else if (s.Type >= 0 && s.Type < 6) m[s.Type] = 1;
+                d.Mix[i] = m;
+            }
+            foreach (int i in d.Order) { var s = run.Sources[i]; int ty = s.Type >= 0 && s.Type < 6 ? s.Type : 6; d.Sib[i] = seen[ty]++; }
+
+            d.Dps = new float[d.N][];
+            d.DpsAll = new float[d.K];
+            d.TypeDps = new float[6][];
+            for (int t = 0; t < 6; t++) d.TypeDps[t] = new float[d.K];
+            bool[] used = new bool[d.N];
+            foreach (int i in d.Order) used[i] = true;
+            for (int i = 0; i < d.N; i++)
+            {
+                var a = new float[d.K];
+                for (int k = 0; k < d.K; k++)
                 {
-                    case 0: v = c; break;
-                    case 1: v = Color.Lerp(c, Color.white, 0.50f); break;
-                    case 2: v = Color.Lerp(c, Color.black, 0.40f); break;
-                    case 3: v = Color.Lerp(c, Color.black, 0.65f); break;
-                    default: v = Color.Lerp(c, Color.white, 0.78f); break;
+                    int j = Mathf.Max(0, k - d.Window);
+                    float dt = smp[k].T - smp[j].T;
+                    a[k] = dt > 0.1f ? (float)Math.Max(0, (Cum(smp[k], i) - Cum(smp[j], i)) / dt) : 0f;
+                    if (!used[i]) continue;
+                    d.DpsAll[k] += a[k];
+                    for (int t = 0; t < 6; t++) d.TypeDps[t][k] += (float)(a[k] * d.Mix[i][t]);
                 }
-                v.a = 1f;
-                lineCols[i] = v;
+                d.Dps[i] = a;
+            }
+            for (int k = 0; k < d.K; k++) if (d.DpsAll[k] > d.Peak) { d.Peak = d.DpsAll[k]; d.PeakK = k; }
+            if (d.K > 0) foreach (int i in d.Order) d.Tracked += Cum(smp[d.K - 1], i);
+
+            d.TotalText = new string[d.N];
+            d.SubText = new string[d.N];
+            for (int i = 0; i < d.N; i++)
+            {
+                var s = run.Sources[i];
+                d.TotalText[i] = Fmt.Short(s.Total);
+                d.SubText[i] = (s.Type >= 0 ? Names.Damage[s.Type] : Hud.KindName(s.Kind)) + "  ·  " + Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0) +
+                    (s.Hits > 0 ? "  ·  " + Fmt.Pct(s.Crits * 100.0 / s.Hits) + " crit" : "") + (s.Stacks > 0 ? "  ·  " + Fmt.Short(s.Stacks) + " status" : "");
+            }
+
+            foreach (var ev in run.Events) if (ev.Kind != "upgrade") d.Evs.Add(ev);
+
+            // depths, from where the depth changes in the samples
+            int start = 0;
+            for (int k = 1; k <= d.K; k++)
+            {
+                if (k < d.K && smp[k].Depth == smp[start].Depth) continue;
+                var a = start > 0 ? smp[start - 1] : null;
+                var b = smp[k - 1];
+                var sg = new StageInfo { Depth = smp[start].Depth, T0 = a != null ? a.T : 0f, T1 = b.T, Threat = b.Threat, Src = new double[d.N] };
+                foreach (int i in d.Order)
+                {
+                    double v = Cum(b, i) - (a != null ? Cum(a, i) : 0);
+                    sg.Src[i] = v;
+                    sg.Dmg += v;
+                    for (int t = 0; t < 6; t++) sg.Type[t] += v * d.Mix[i][t];
+                }
+                sg.Dps = sg.Dmg / Mathf.Max(1f, sg.T1 - sg.T0);
+                foreach (var ev in d.Evs)
+                    if (ev.T >= sg.T0 && ev.T < sg.T1 + 0.05f && (ev.Kind == "weapon" || ev.Kind == "artifact" || ev.Kind == "overclock")) sg.Loot.Add(ev);
+                d.Stages.Add(sg);
+                start = k;
+            }
+            double stageSum = 0;
+            foreach (var sg in d.Stages) stageSum += sg.Dmg;
+            foreach (var sg in d.Stages)
+            {
+                sg.Name = "Depth " + (sg.Depth + 1);
+                sg.Time = Fmt.Time(sg.T0) + " to " + Fmt.Time(sg.T1);
+                sg.DpsText = Fmt.Short(sg.Dps);
+                sg.Share = Fmt.Share(stageSum > 0 ? sg.Dmg / stageSum : 0) + " of damage";
+            }
+            Findings(d, stageSum);
+            return d;
+        }
+
+        private static string StatusWord(int type)
+        {
+            switch (type)
+            {
+                case 1: return "cold";
+                case 2: return "burn";
+                case 3: return "corrode";
+                case 5: return "electrocute";
+                default: return null;
             }
         }
 
-        private static Color LineColor(Run run, int s) => s >= 0 && s < lineCols.Length ? lineCols[s] : run.Sources[s].Color;
-
-        private static int Prio(string kind)
+        // The run's main facts in plain sentences, each tied to something on the graph.
+        private static void Findings(Data d, double stageSum)
         {
-            switch (kind)
+            var run = d.Run;
+            var smp = run.Samples;
+            if (d.Stages.Count >= 2 && stageSum > 0)
             {
-                case "boss": case "objective": case "secondary": case "pod": case "stage": return 3;
-                case "artifact": case "weapon": case "damagetype": return 2;
+                int bi = 0;
+                for (int j = 1; j < d.Stages.Count; j++) if (d.Stages[j].Dmg > d.Stages[bi].Dmg) bi = j;
+                var sg = d.Stages[bi];
+                var f = new Finding { Icon = Ico.Depth, Tint = Gfx.Amber, Lead = sg.Name + " dealt " + Fmt.Share(sg.Dmg / stageSum) + " of all damage,", Rest = "at " + Fmt.Short(sg.Dps) + " DPS.",
+                    Title = sg.Name + " carried the run", Span = true, A = sg.T0, B = sg.T1 };
+                f.Rows.Add(new[] { Fmt.Num(sg.Dmg), "damage in " + sg.Name });
+                f.Rows.Add(new[] { Fmt.Num(stageSum - sg.Dmg), "the other depths together" });
+                if (bi > 0 && d.Stages[bi - 1].Dps > 0) f.Rows.Add(new[] { Fmt.Short(sg.Dps), "DPS, " + (sg.Dps / d.Stages[bi - 1].Dps).ToString("0.0", Inv) + "x " + d.Stages[bi - 1].Name });
+                f.Note = "Highlighted on the graph.";
+                d.Finds.Add(f);
+            }
+
+            var typeTot = new double[6];
+            double all = 0;
+            foreach (int i in d.Order) { var s = run.Sources[i]; for (int t = 0; t < 6; t++) typeTot[t] += s.Total * d.Mix[i][t]; all += s.Total; }
+            int tt = 0;
+            for (int t = 1; t < 6; t++) if (typeTot[t] > typeTot[tt]) tt = t;
+            if (all > 0 && typeTot[tt] / all >= 0.25)
+            {
+                double dot = 0;
+                int topSrc = -1;
+                foreach (int i in d.Order)
+                {
+                    var s = run.Sources[i];
+                    if (s.Kind == Kind.Dot && s.Type == tt) dot += s.Total;
+                    if (topSrc < 0 && d.Mix[i][tt] > 0.5) topSrc = i;
+                }
+                double ratio = typeTot[tt] > 0 ? dot / typeTot[tt] : 0;
+                string word = StatusWord(tt);
+                var f = new Finding { Icon = (Ico)tt, Tint = Names.DamageColor[tt], Title = Names.Damage[tt] + " build", Focus = topSrc,
+                    Lead = Names.Damage[tt] + " did " + Fmt.Share(typeTot[tt] / all) + " of the damage" + (ratio >= 0.5 && word != null ? "," : "."),
+                    Rest = ratio >= 0.5 && word != null ? "over half of it as " + word + " ticks." : "" };
+                int shown = 0;
+                foreach (int i in d.Order)
+                {
+                    var s = run.Sources[i];
+                    if (d.Mix[i][tt] < 0.5 || shown >= 3) continue;
+                    f.Rows.Add(new[] { Fmt.Num(s.Total), s.Name });
+                    shown++;
+                }
+                if (word != null && dot > 0) f.Note = char.ToUpperInvariant(word[0]) + word.Substring(1) + " ticks are " + Fmt.Share(ratio) + " of all " + Names.Damage[tt].ToLowerInvariant() + " damage.";
+                d.Finds.Add(f);
+            }
+
+            if (d.Peak > 0 && d.K > 0)
+            {
+                int k = d.PeakK;
+                var f = new Finding { Icon = Ico.Dps, Tint = Txt.Value, Lead = "Peak of " + Fmt.Short(d.Peak) + " DPS at " + Fmt.Time(d.T[k]) + ",", Rest = "with threat at " + smp[k].Threat + ".",
+                    Title = "Peak DPS", Span = true, A = Mathf.Max(0, d.T[k] - d.Window * d.Interval), B = d.T[k] };
+                f.Rows.Add(new[] { Fmt.Num(d.Peak), "DPS over 10 s" });
+                f.Rows.Add(new[] { smp[k].Threat.ToString(), "threat at the time" });
+                f.Note = "Measured over a 10 second window, so very short spikes read a little lower.";
+                d.Finds.Add(f);
+            }
+
+            float ta = -1, tb = -1;
+            int la = 0, lb = 0, count = 0;
+            foreach (var ev in d.Evs)
+            {
+                if (ev.Kind != "threat" || ev.Text == null) continue;
+                if (!int.TryParse(ev.Text.Replace("Threat ", ""), out int lv)) continue;
+                count++;
+                if (lv >= 2 && ta < 0) { ta = ev.T; la = lv; }
+                if (lv > lb) { lb = lv; tb = ev.T; }
+            }
+            if (count >= 3 && ta >= 0 && tb > ta)
+            {
+                bool late = d.Dur - tb < 120f;
+                var f = new Finding { Icon = Ico.Threat, Tint = Threat, Lead = "Threat climbed from " + la + " to " + lb, Rest = "in " + Fmt.Time(tb - ta) + (late ? ", near the end." : "."),
+                    Title = "Threat ramp", Span = true, A = ta, B = tb };
+                f.Rows.Add(new[] { Fmt.Time(ta), "threat " + la });
+                f.Rows.Add(new[] { Fmt.Time(tb), "threat " + lb });
+                f.Note = "Roughly one level every " + Mathf.RoundToInt((tb - ta) / Mathf.Max(1, lb - la)) + " s.";
+                d.Finds.Add(f);
+            }
+
+            int sk = 0;
+            for (int k = 1; k < Names.StatusEnd; k++) if (run.StatusGlobal[k] > (sk > 0 ? run.StatusGlobal[sk] : 0)) sk = k;
+            if (sk > 0 && run.StatusGlobal[sk] > 0)
+            {
+                int best = -1;
+                double credited = 0;
+                foreach (int i in d.Order) { var s = run.Sources[i]; credited += s.Status[sk]; if (best < 0 || s.Status[sk] > run.Sources[best].Status[sk]) best = i; }
+                double share = best >= 0 ? run.Sources[best].Status[sk] / run.StatusGlobal[sk] : 0;
+                if (best >= 0 && share >= 0.15)
+                {
+                    var f = new Finding { Icon = sk == 2 ? Ico.Stun : sk == 6 ? Ico.Frozen : (Ico)Math.Max(0, Names.StatusType[sk]), Tint = Names.StatusColor[sk], Focus = best, Title = "Who applied " + Names.Status[sk],
+                        Lead = run.Sources[best].Name + " applied " + Fmt.Share(share) + " of all " + Names.Status[sk] + ".", Rest = "" };
+                    var appliers = new List<int>(d.Order);
+                    appliers.Sort((a, b) => run.Sources[b].Status[sk].CompareTo(run.Sources[a].Status[sk]));
+                    for (int j = 0; j < Mathf.Min(3, appliers.Count); j++) if (run.Sources[appliers[j]].Status[sk] > 0) f.Rows.Add(new[] { Fmt.Num(run.Sources[appliers[j]].Status[sk]), run.Sources[appliers[j]].Name });
+                    if (credited < run.StatusGlobal[sk] * 0.98) f.Note = "The rest of the " + Fmt.Short(run.StatusGlobal[sk]) + " came from spread or from code with no known source.";
+                    d.Finds.Add(f);
+                }
+            }
+
+            if (d.Finds.Count < 5 && run.Rolls > 0)
+            {
+                var f = new Finding { Icon = Ico.Crit, Tint = Color.white, Title = "Crit luck", Lead = "Crits landed on " + Fmt.Share(run.Crits / (double)run.Rolls) + " of hits,",
+                    Rest = "against a " + Fmt.Share(run.ChanceSum / run.Rolls) + " base chance." };
+                f.Rows.Add(new[] { Fmt.Num(run.Rolls), "weapon hits rolled" });
+                d.Finds.Add(f);
+            }
+        }
+
+        // ---- events ----------------------------------------------------------------------------------------------
+
+        private static Ico KindIcon(string k)
+        {
+            switch (k)
+            {
+                case "stage": return Ico.Depth;
+                case "boss": return Ico.Boss;
+                case "objective": return Ico.Objective;
+                case "secondary": return Ico.Secondary;
+                case "pod": return Ico.Pod;
+                case "weapon": return Ico.Weapon;
+                case "artifact": return Ico.Artifact;
+                case "damagetype": return Ico.Swap;
+                case "overclock": return Ico.Overclock;
+                case "threat": return Ico.Threat;
+                default: return Ico.Level;
+            }
+        }
+
+        private static Color KindColor(string k)
+        {
+            switch (k)
+            {
+                case "stage": return Gfx.Amber;
+                case "boss": return C(0xFF5A4E);
+                case "objective": return C(0x5BE38A);
+                case "secondary": return C(0x3ED1B8);
+                case "pod": return C(0xDCE4E7);
+                case "weapon": return C(0xFFD936);
+                case "artifact": return C(0xC58BFF);
+                case "damagetype": return C(0x7FD4FF);
+                case "overclock": return C(0xFF8A3D);
+                case "threat": return Threat;
+                default: return C(0x8FA3AA);
+            }
+        }
+
+        private static int Prio(string k)
+        {
+            switch (k)
+            {
+                case "stage": return 4;
+                case "boss": case "objective": case "secondary": case "pod": return 3;
+                case "weapon": case "artifact": case "damagetype": return 2;
                 case "overclock": case "threat": return 1;
                 default: return 0;
             }
         }
 
-        private static void BuildMarks(Run run)
+        private static string KindName(string k)
         {
-            Marks.Clear();
-            foreach (var ev in run.Events)
+            switch (k)
             {
-                if (!Milestone(ev)) continue;
-                Mark m = Marks.Count > 0 ? Marks[Marks.Count - 1] : null;
-                if (m == null || ev.T - m.T > 0.6f) { m = new Mark { T = ev.T, Prio = -1 }; Marks.Add(m); }
-                m.Evs.Add(ev);
-            }
-            foreach (var m in Marks)
-            {
-                var sb = new System.Text.StringBuilder();
-                foreach (var ev in m.Evs)
-                {
-                    int p = Prio(ev.Kind);
-                    if (p > m.Prio) { m.Prio = p; m.Col = EventColor(ev); }
-                    if (sb.Length > 0) sb.Append(", ");
-                    sb.Append(EventLabel(ev));
-                }
-                m.Label = sb.ToString();
+                case "stage": return "New depth";
+                case "boss": return "Boss";
+                case "objective": return "Objective complete";
+                case "secondary": return "Secondary objective";
+                case "pod": return "Drop pod";
+                case "weapon": return "New weapon";
+                case "artifact": return "Artifact";
+                case "damagetype": return "Damage type change";
+                case "overclock": return "Overclock";
+                case "threat": return "Threat rises";
+                default: return "Level up";
             }
         }
 
-        // ---- layout helpers -----------------------------------------------------------------------
-
-        private static bool Clicked(Rect r) => click && r.Contains(cp);
-
-        private static Color A(Color c, float a) { c.a = a; return c; }
-
-        private static bool Button(Rect r, string label, bool active)
+        private static string EvLabel(Ev ev)
         {
-            var st = Styles;
-            bool hover = r.Contains(mouse);
-            if (active) Gfx.Gradient(r, 2, 1f);
-            else Gfx.Fill(r, hover ? new Color(0.20f, 0.15f, 0.07f) : new Color(0.08f, 0.09f, 0.10f));
-            Gfx.Fill(new Rect(r.x, r.y, r.width, 1), new Color(1f, 1f, 1f, active ? 0.35f : hover ? 0.18f : 0.08f));       // top highlight
-            Gfx.Fill(new Rect(r.x, r.yMax - 2, r.width, 2), new Color(0f, 0f, 0f, active ? 0.30f : 0.45f));                // bottom shade
-            Gfx.Rim(r, A(Amber, hover || active ? 0.95f : 0.35f), 1f);
-            Gfx.Fill(new Rect(r.x, r.y, 4, 4), new Color(0.03f, 0.04f, 0.05f));                                            // cut corner
-            GUI.Label(r, label, active ? st.CenK : st.Cen);
-            return Clicked(r);
-        }
-
-        // Panel with the game's amber header bar. Returns the content area.
-        private static Rect Panel(Rect r, string title)
-        {
-            var st = Styles;
-            Gfx.Fill(new Rect(r.x + 3, r.y + 3, r.width, r.height), new Color(0f, 0f, 0f, 0.35f));
-            Gfx.Fill(r, Panelbg);
-            Gfx.Rim(r, A(Amber, 0.35f), 1f);
-            float hh = Settings.HeaderSize.Value + 8;
-            var bar = new Rect(r.x, r.y, r.width, hh);
-            Gfx.Gradient(bar, 2, 1f);
-            Gfx.Fill(new Rect(r.x, r.y, 10, 10), new Color(0.10f, 0.07f, 0.02f)); // the notch in the corner
-            Gfx.Fill(new Rect(r.x, bar.yMax, r.width, 2), new Color(0f, 0f, 0f, 0.35f));
-            GUI.Label(new Rect(r.x + 16, r.y, r.width - 24, hh), title, st.HeadK);
-            return new Rect(r.x + 1, r.y + hh + 2, r.width - 2, r.height - hh - 3);
-        }
-
-        // Small boxed number: caption above, value below, colored edge on top.
-        private static void KpiCard(Rect r, string caption, string value, Color accent)
-        {
-            var st = Styles;
-            Gfx.Fill(r, Card);
-            Gfx.Fill(new Rect(r.x, r.y, r.width, 2), accent);
-            Gfx.Rim(r, new Color(1f, 1f, 1f, 0.06f), 1f);
-            GUI.Label(new Rect(r.x + 8, r.y + 4, r.width - 12, 18), caption, st.ColL);
-            st.Draw(new Rect(r.x + 6, r.y + 20, r.width - 12, r.height - 22), value, st.Num, st.NumD);
-        }
-
-        private static void ShowTip(Tip t) { if (tip == null) tip = t; }
-
-        private static void DrawTip(Tip t, Vector2 at, Rect bounds)
-        {
-            var st = Styles;
-            float lh = Settings.BodySize.Value + 5, w = 340, pad = 10;
-            float head = lh + 12 + (t.Sub != null ? lh - 4 : 0);
-            float h = head + t.Rows.Count * lh + (t.Foot != null ? lh + 4 : 0) + 6;
-            float x = at.x + 20 + w > bounds.xMax ? at.x - 20 - w : at.x + 20;
-            float y = Mathf.Clamp(at.y + 14, bounds.y, Mathf.Max(bounds.y, bounds.yMax - h));
-            var r = new Rect(x, y, w, h);
-            Gfx.Fill(new Rect(r.x + 4, r.y + 4, r.width, r.height), new Color(0f, 0f, 0f, 0.5f));
-            Gfx.Fill(r, new Color(0.02f, 0.03f, 0.04f, 0.98f));
-            Gfx.Rim(r, A(t.Accent, 0.9f), 1f);
-            Gfx.Fill(new Rect(r.x, r.y, r.width, head), new Color(t.Accent.r * 0.25f, t.Accent.g * 0.25f, t.Accent.b * 0.25f, 1f));
-            Gfx.Fill(new Rect(r.x, r.y, 4, r.height), t.Accent);
-            Gfx.Fill(new Rect(r.x + 4, r.y + head, r.width - 4, 1), A(t.Accent, 0.6f));
-
-            float tx = r.x + pad + 4;
-            if (t.Icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(tx, r.y + 6, lh + 2, lh + 2), t.Icon); tx += lh + 10; }
-            GUI.Label(new Rect(tx, r.y + 4, r.xMax - tx - pad, lh + 4), t.Title, st.Head);
-            if (t.Sub != null) GUI.Label(new Rect(tx, r.y + 6 + lh, r.xMax - tx - pad, lh - 4), t.Sub, st.ColL);
-
-            float yy = r.y + head + 4;
-            for (int i = 0; i < t.Rows.Count; i++)
+            string t = ev.Text ?? "";
+            switch (ev.Kind)
             {
-                var row = t.Rows[i];
-                if (i % 2 == 0) Gfx.Fill(new Rect(r.x + 5, yy, r.width - 6, lh), Zebra);
-                float lx = r.x + pad + 4;
-                if (row.HasSwatch) { Gfx.Fill(new Rect(lx, yy + lh / 2 - 4, 8, 8), row.Swatch); lx += 14; }
-                if (row.Value == null) GUI.Label(new Rect(lx, yy, r.xMax - lx - pad, lh), row.Label, st.Body);
-                else
-                {
-                    GUI.Label(new Rect(lx, yy, w * 0.55f, lh), row.Label, st.Body);
-                    st.Draw(new Rect(r.x + w * 0.45f, yy, w * 0.55f - pad, lh), row.Value, st.Num, st.NumD);
-                }
-                yy += lh;
+                case "weapon": return t.StartsWith("New weapon: ") ? t.Substring(12) : t;
+                case "artifact": return t.StartsWith("Artifact: ") ? t.Substring(10) : t;
+                case "stage": return t.StartsWith("Stage ") ? "Depth " + t.Substring(6) : t;
+                case "objective": return "Objective";
+                case "secondary": return "Secondary";
+                case "level": { int k = t.LastIndexOf(" level "); return k > 0 ? t.Substring(0, k) + " Lv " + t.Substring(k + 7) : t; }
+                case "overclock": { int k = t.IndexOf(" overclock: "); return k > 0 ? t.Substring(0, k) + " OC" : t; }
+                case "damagetype": { int c = t.IndexOf(": "), k = t.LastIndexOf(" to "); return c > 0 && k > c ? t.Substring(0, c) + " now " + t.Substring(k + 4) : t; }
             }
-            if (t.Foot != null) GUI.Label(new Rect(r.x + pad + 4, yy + 2, w - 2 * pad, lh), t.Foot, st.ColL);
-        }
-
-        private static double Sum(Sample s)
-        {
-            double t = 0;
-            for (int i = 0; i < s.Cum.Length; i++) t += s.Cum[i];
             return t;
         }
 
-        // ---- drawing --------------------------------------------------------------------------------
+        // The overclock's name as the game stores it ("B OverclockStatMod DroneCount"), made readable ("Stat Mod: Drone Count").
+        private static string EvDetail(Ev ev)
+        {
+            string t = ev.Text ?? "";
+            if (ev.Kind != "overclock") return t;
+            int k = t.IndexOf(" overclock: ");
+            string raw = k > 0 ? t.Substring(k + 12) : t;
+            if (raw.StartsWith("B ")) raw = raw.Substring(2);
+            var parts = raw.Split(' ');
+            if (parts.Length == 0) return raw;
+            string head = parts[0];
+            foreach (var p in new[] { "Overclock", "OCPlayer", "OC" }) if (head.StartsWith(p)) { head = head.Substring(p.Length); break; }
+            var sb = new System.Text.StringBuilder(Camel(head));
+            for (int i = 1; i < parts.Length; i++) sb.Append(i == 1 ? ": " : " ").Append(Camel(parts[i]));
+            return sb.ToString().Trim();
+        }
+
+        private static string Camel(string s)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (i > 0 && char.IsUpper(s[i]) && char.IsLower(s[i - 1])) sb.Append(' ');
+                sb.Append(s[i]);
+            }
+            return sb.ToString();
+        }
+
+        private static bool Named(Ev ev) => ev.Kind == "weapon" || ev.Kind == "artifact";
+
+        // Events close together on screen share one icon. The most important event decides which icon it shows.
+        private static void MakeClusters(IList<Ev> evs, Func<Ev, bool> keep, float x0, float pw, float gap)
+        {
+            clusters.Clear();
+            float view = Mathf.Max(0.01f, v1 - v0);
+            foreach (var ev in evs)
+            {
+                if (!keep(ev) || ev.T < v0 || ev.T > v1) continue;
+                float x = x0 + pw * (ev.T - v0) / view;
+                if (clusters.Count == 0 || x - clusters[clusters.Count - 1].X0 > gap) clusters.Add(new Cluster { X0 = x, Evs = new List<Ev>() });
+                clusters[clusters.Count - 1].Evs.Add(ev);
+            }
+            for (int i = 0; i < clusters.Count; i++)
+            {
+                var c = clusters[i];
+                Ev top = c.Evs[0], named = null;
+                float sx = 0;
+                int nn = 0;
+                foreach (var ev in c.Evs)
+                {
+                    if (Prio(ev.Kind) > Prio(top.Kind)) top = ev;
+                    if (Named(ev)) { if (named == null) named = ev; nn++; }
+                    sx += x0 + pw * (ev.T - v0) / view;
+                }
+                c.Top = top; c.Named = named; c.NamedCount = nn; c.X = sx / c.Evs.Count;
+                clusters[i] = c;
+            }
+        }
+
+        private static TipData ClusterTip(Cluster c)
+        {
+            var t = new TipData { Title = Fmt.Time(c.Evs[0].T) + (c.Evs.Count > 1 ? "  ·  " + c.Evs.Count + " events" : ""), Icon = Icons.Get(KindIcon(c.Top.Kind)), IconTint = KindColor(c.Top.Kind), Accent = KindColor(c.Top.Kind) };
+            t.Sub = "Depth " + (DepthAt(c.Evs[0].T) + 1);
+            int shown = 0;
+            foreach (var ev in c.Evs)
+            {
+                if (shown++ >= 9) break;
+                t.Row(EvLabel(ev), ev.Kind == "overclock" ? EvDetail(ev) : KindName(ev.Kind), Icons.Get(KindIcon(ev.Kind)), KindColor(ev.Kind));
+            }
+            if (c.Evs.Count > 9) t.Note = (c.Evs.Count - 9) + " more here. Zoom in to separate them.";
+            return t;
+        }
+
+        private static int DepthAt(float t)
+        {
+            var smp = D.Run.Samples;
+            for (int k = 0; k < smp.Count; k++) if (smp[k].T >= t) return smp[k].Depth;
+            return smp.Count > 0 ? smp[smp.Count - 1].Depth : 0;
+        }
+
+        private static int NearestK(float t)
+        {
+            int best = 0;
+            float bd = float.MaxValue;
+            for (int k = 0; k < D.K; k++) { float dd = Mathf.Abs(D.T[k] - t); if (dd < bd) { bd = dd; best = k; } }
+            return best;
+        }
+
+        // ---- shared pieces ------------------------------------------------------------------------------------
+
+        private static bool Button(Rect r, string label, bool active, float size = 14f)
+        {
+            bool hover = Hot(r);
+            float n = 6f * u;
+            if (active) Gfx.AmberBar(r, n);
+            else
+            {
+                Gfx.NotchFill(r, n, hover ? C(0x2A2110) : C(0x0E171A));
+                Gfx.NotchRim(r, n, A(Gfx.Amber, hover ? 0.95f : 0.5f));
+            }
+            T(r, label, size, active ? Gfx.Ink : Gfx.Amber, TextAnchor.MiddleCenter, Txt.Head);
+            return Clicked(r);
+        }
+
+        // A small button on an amber header bar.
+        private static bool HeaderTab(Rect r, string label, bool active)
+        {
+            bool hover = Hot(r);
+            Gfx.Fill(r, active ? Gfx.Ink : A(Gfx.Ink, hover ? 0.22f : 0.08f));
+            Gfx.Rim(r, A(Gfx.Ink, active ? 1f : 0.35f), 1f);
+            T(r, label, 12, active ? Gfx.Amber : Gfx.Ink, TextAnchor.MiddleCenter, Txt.Head);
+            return Clicked(r);
+        }
+
+        // Notched panel with the amber header bar. Returns the area under the header.
+        private static Rect Panel(Rect r, string title, string note)
+        {
+            float n = 14f * u;
+            Gfx.NotchFill(new Rect(r.x + 3 * u, r.y + 3 * u, r.width, r.height), n, new Color(0f, 0f, 0f, 0.35f));
+            Gfx.NotchFill(r, n, PanelBg);
+            Gfx.NotchRim(r, n, A(Gfx.Amber, 0.45f));
+            if (title == null) return r;
+            float hh = 30f * u;
+            Gfx.AmberBar(new Rect(r.x + 1, r.y + 1, r.width - 2, hh), n - 1);
+            T(new Rect(r.x + 20 * u, r.y + 1, r.width * 0.6f, hh), title, 16, Gfx.Ink, TextAnchor.MiddleLeft, Txt.Head);
+            if (note != null) T(new Rect(r.x + r.width * 0.3f, r.y + 1, r.width * 0.7f - 12 * u, hh), note, 11, A(Gfx.Ink, 0.85f), TextAnchor.MiddleRight);
+            return new Rect(r.x + 1, r.y + hh + 1, r.width - 2, r.height - hh - 2);
+        }
+
+        private static void IconBox(Rect r, Icon icon, Color tint, bool hot, Color hotRim)
+        {
+            Gfx.Fill(r, hot ? C(0x22343A) : PanelBg);
+            Gfx.Rim(r, hot ? hotRim : new Color(1f, 1f, 1f, 0.12f), 1f);
+            float s = r.height * 0.72f;
+            Icons.Draw(new Rect(r.x + (r.width - s) / 2, r.y + (r.height - s) / 2, s, s), icon, tint, false);
+        }
+
+        private static void Chip(Rect r, SourceRec s, Color col)
+        {
+            Gfx.Fill(r, col);
+            if (!Settings.ShowReviewIcons.Value) return;
+            float p = r.height * 0.16f;
+            Icons.Draw(new Rect(r.x + p, r.y + p, r.width - 2 * p, r.height - 2 * p), Hud.ChipIcon(s), Gfx.Ink, false);
+        }
+
+        private static void LineKey(Rect r, Color c, int sib, float w)
+        {
+            if (sib == 0) { Gfx.Fill(new Rect(r.x, r.center.y - w / 2, r.width, w), c); return; }
+            float on = sib == 1 ? 7f * u : sib == 2 ? 2f * u : 10f * u, off = sib == 1 ? 4f * u : 3f * u;
+            for (float x = r.x; x < r.xMax; x += on + off) Gfx.Fill(new Rect(x, r.center.y - w / 2, Mathf.Min(on, r.xMax - x), w), c);
+        }
+
+        private static void Dash(int sib, out float on, out float off)
+        {
+            on = sib == 0 ? 0 : sib == 1 ? 7f * u : sib == 2 ? 2.5f * u : 10f * u;
+            off = sib == 0 ? 0 : sib == 1 ? 4f * u : 3f * u;
+        }
+
+        private static TipData SourceTip(int i)
+        {
+            var run = D.Run;
+            var s = run.Sources[i];
+            var t = new TipData { Title = s.Name, Icon = Hud.IconFor(s), IconTint = D.Col[i], Accent = D.Col[i] };
+            t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + Hud.KindName(s.Kind);
+            t.Row(Fmt.Num(s.Total), "total, " + Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0) + " of the run", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(Fmt.Num(s.Dps), "DPS on average", Icons.Get(Ico.Dps), Txt.Value);
+            if (s.Hits > 0) t.Row(Fmt.Share(s.Crits / (double)s.Hits), "of " + Fmt.Num(s.Hits) + " hits were crits", Icons.Get(Ico.Crit));
+            double mixSum = 0;
+            int kinds = 0;
+            for (int k = 0; k < 6; k++) { mixSum += s.Dmg[k]; if (s.Dmg[k] > 0) kinds++; }
+            if (kinds >= 2) for (int k = 0; k < 6; k++) if (s.Dmg[k] / mixSum >= 0.01) t.Row(Fmt.Share(s.Dmg[k] / mixSum), Names.Damage[k] + " damage", Icons.Type(k), Names.DamageColor[k]);
+            for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
+            if (s.Frozen > 0) t.Row(Fmt.Num(s.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
+            if (s.Kind == Kind.Dot) t.Note = "Status ticks land here by damage type, not on the weapon that applied them. The weapons' status counts show who applied them.";
+            else if (D.Sib[i] > 0) t.Note = "Shares its damage type color with a bigger source, so its line is dashed.";
+            else if (pinned == i) t.Note = "Kept highlighted. Click it again to let go.";
+            else t.Note = "Click to keep its line highlighted.";
+            return t;
+        }
+
+        private static TipData StageTip(StageInfo sg)
+        {
+            var t = new TipData { Title = sg.Name, Sub = sg.Time + "  ·  " + Fmt.Time(sg.T1 - sg.T0) + " long", Icon = Icons.Get(Ico.Depth), IconTint = Gfx.Amber };
+            t.Row(Fmt.Num(sg.Dmg), "damage, " + sg.Share, Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(Fmt.Num(sg.Dps), "DPS", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(sg.Threat.ToString(), "threat when it ended", Icons.Get(Ico.Threat), Threat);
+            int best = -1;
+            foreach (int i in D.Order) if (best < 0 || sg.Src[i] > sg.Src[best]) best = i;
+            if (best >= 0 && sg.Dmg > 0) t.Row(D.Run.Sources[best].Name, "led with " + Fmt.Share(sg.Src[best] / sg.Dmg), Hud.ChipIcon(D.Run.Sources[best]), D.Col[best]);
+            t.Note = "Click to zoom the graph to this depth. Home resets the zoom.";
+            return t;
+        }
+
+        // ---- drawing ------------------------------------------------------------------------------------------
 
         private static void Draw()
         {
-            var st = Styles;
             mouse = Event.current.mousePosition;
             click = clicked;
             cp = clickPos;
             clicked = false;
-            tip = null;
-            hoverSrc = -1;
-            float wh = wheel;
+            wh = wheel;
             wheel = 0;
+            tip = null;
+            focusNow = focusNext;
+            focusNext = -1;
+            spanNow = spanNext;
+            spanA = spanNextA;
+            spanB = spanNextB;
+            spanNext = false;
             float W = Screen.width, H = Screen.height;
-            Gfx.Fill(new Rect(0, 0, W, H), new Color(0.01f, 0.03f, 0.04f, 0.97f));
+            u = Mathf.Min(W / 1600f, H / 900f);
+            ox = Mathf.Round((W - 1600f * u) / 2);
+            oy = Mathf.Round((H - 900f * u) / 2);
+            Gfx.Fill(new Rect(0, 0, W, H), A(PageBg, 0.985f));
 
-            float m = Mathf.Round(W * 0.02f), by = 10, bh = Mathf.Round(st.Big.fontSize * 1.4f);
-            var dark = new Color(0.05f, 0.05f, 0.04f);
-            Gfx.Stripes(new Rect(m, by, W * 0.22f, bh), Amber, dark);
-            Gfx.Stripes(new Rect(W - m - W * 0.22f, by, W * 0.22f, bh), Amber, dark);
-            st.Draw(new Rect(W * 0.25f, by, W * 0.5f, bh), "Run Review", st.Big, st.BigD);
-            float y = by + bh + 8, ch = Settings.HeaderSize.Value + 10;
-
-            if (Button(new Rect(W - m - 110, y, 110, ch), "Close", false)) open = false;
             if (runs.Count == 0)
             {
-                st.Draw(new Rect(m, y + ch + 20, W - 2 * m, 30), "No saved runs yet. Finish a run and it will appear here.", st.Body, st.BodyD);
+                Top(null);
+                T(R(24, 120, 1552, 40), "No saved runs yet. Finish a run and it will show up here.", 18, Txt.Main);
                 return;
             }
             var run = runs[Mathf.Clamp(idx, 0, runs.Count - 1)];
             if (hideShown != Settings.HideEmptySources.Value) { hideShown = Settings.HideEmptySources.Value; shown = null; }
-            if (shown != run) Prepare(run);
-
-            float x = m;
-            if (Button(new Rect(x, y, 44, ch), "<", false)) { idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; }
-            x += 48;
-            GUI.Label(new Rect(x, y, 120, ch), "Run " + (idx + 1) + " of " + runs.Count, st.Cen);
-            x += 124;
-            if (Button(new Rect(x, y, 44, ch), ">", false)) { idx = Mathf.Max(idx - 1, 0); shown = null; }
-            x += 70;
-            for (int i = 0; i < Metrics.Length; i++)
+            if (shown != run)
             {
-                float bw = Mathf.Ceil(Metrics[i].Length * st.Cen.fontSize * 0.62f) + 34f;
-                if (Button(new Rect(x, y, bw, ch), Metrics[i], metric == i)) metric = i;
-                x += bw + 4f;
+                shown = run;
+                D = Build(run);
+                pinned = -1;
+                srcTop = laneTop = 0;
+                v0 = v1 = 0;
             }
-            if (Button(new Rect(x + 16, y, 130, ch), "Reset Zoom", false)) v0 = v1 = 0;
-
-            double dps = run.Duration > 0 ? run.Total / run.Duration : 0;
-            st.Draw(new Rect(m, y + ch + 4, W - 2 * m, ch), run.Start.ToString("yyyy-MM-dd HH:mm") + "   " + Fmt.Time(run.Duration) + "   " + Fmt.Num(run.Total) +
-                " total   " + Fmt.Num(dps) + " dps   max threat " + run.MaxThreat, st.Num, st.NumD);
-
-            float top = y + ch * 2 + 12, contentH = H - top - 34, leftW = Mathf.Round((W - 2 * m) * 0.34f), gap = 10;
-            float srcH = Mathf.Round(contentH * 0.52f), graphH = Mathf.Round(contentH * 0.70f);
-            var srcRect = new Rect(m, top, leftW, srcH);
-            var detRect = new Rect(m, top + srcH + gap, leftW, contentH - srcH - gap);
-            var graphRect = new Rect(m + leftW + gap, top, W - 2 * m - leftW - gap, graphH);
-            var stageRect = new Rect(graphRect.x, top + graphH + gap, graphRect.width, contentH - graphH - gap);
-
-            if (srcRect.Contains(mouse) && wh != 0) { listTop = Mathf.Max(0, listTop + (wh > 0 ? 1 : -1)); wh = 0; }
-            DrawStages(run, stageRect);
-            DrawSources(run, srcRect);
-            DrawGraph(run, graphRect, wh);
-            DrawDetails(run, detRect);
-            DrawHints(m, H - 28, W - 2 * m);
-            if (tip != null) DrawTip(tip, mouse, new Rect(0, 0, W, H));
+            if (v1 <= v0 || v1 > D.Dur + 0.01f) { v0 = 0; v1 = D.Dur; }
+            Top(run);
+            if (page == 0) Briefing();
+            else Lanes();
+            if (tip != null) TipBox.Draw(tip, tipAnchor, new Rect(0, 0, W, H), u);
         }
 
-        // Key caps and what they do.
-        private static void DrawHints(float x, float y, float w)
+        private static void Top(Run run)
         {
-            var st = Styles;
-            string[,] h =
+            float hs = Fs(24);
+            string title = "Run Review";
+            float tw = Txt.Width(title, Txt.Head, (int)hs);
+            var plate = new Rect(ox + 24 * u, oy + 14 * u, tw + 66 * u, 40 * u);
+            Gfx.AmberBar(plate, 14 * u);
+            Icons.Draw(new Rect(plate.x + 16 * u, plate.y + 10 * u, 20 * u, 20 * u), Ico.Depth, Gfx.Ink);
+            T(new Rect(plate.x + 44 * u, plate.y, tw + 10 * u, plate.height), title, 24, Gfx.Ink, TextAnchor.MiddleLeft, Txt.Head);
+            float mx = plate.xMax + 14 * u;
+            if (run != null)
             {
-                { "Click", "inspect a source" }, { "Box", "hide its line" }, { "Hover", "highlight" }, { "Wheel", "zoom graph" },
-                { "Click graph", "pin a moment" }, { "< >", "change run" }, { "Up Down", "change graph" }, { Settings.ReviewKey.Value, "close" }
-            };
-            float cw = st.ColL.fontSize * 0.55f, end = x + w;
-            for (int i = 0; i < h.GetLength(0); i++)
-            {
-                string k = h[i, 0], d = h[i, 1];
-                float kw = k.Length * cw + 12, dw = d.Length * cw + 10;
-                if (x + kw + dw > end) break; // hints that would run off the screen are left out
-                var cap = new Rect(x, y + 2, kw, 20);
-                Gfx.Fill(cap, new Color(0.12f, 0.12f, 0.13f));
-                Gfx.Rim(cap, A(Amber, 0.5f), 1f);
-                GUI.Label(cap, k, st.Cen);
-                GUI.Label(new Rect(x + kw + 4, y + 2, dw, 20), d, st.ColL);
-                x += kw + dw + 14;
+                string meta = run.Start.ToString("yyyy-MM-dd HH:mm", Inv) + "   ·   " + Fmt.Time(D.Dur) + "   ·   " + Fmt.Short(run.Total) + " damage   ·   " + D.Stages.Count + (D.Stages.Count == 1 ? " depth" : " depths");
+                float mw = Txt.Width(meta, Txt.Body, Fs(14));
+                T(new Rect(mx, plate.y, mw + 4, plate.height), meta, 14, Txt.Dim);
+                mx += mw + 14 * u;
             }
+            var stripe = new Rect(mx, oy + 28 * u, ox + 1094 * u - mx, 12 * u);
+            if (stripe.width > 20) Gfx.Stripes(stripe, A(Gfx.Amber, 0.55f), new Color(0f, 0f, 0f, 0f));
+
+            if (Button(R(1100, 16, 96, 32), "Briefing", page == 0)) page = 0;
+            if (Button(R(1200, 16, 90, 32), "Lanes", page == 1)) page = 1;
+            if (Button(R(1306, 16, 36, 32), "<", false)) { idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; }
+            T(R(1344, 16, 100, 32), runs.Count == 0 ? "No runs" : "Run " + (idx + 1) + " of " + runs.Count, 14, Gfx.Amber, TextAnchor.MiddleCenter, Txt.Head);
+            if (Button(R(1446, 16, 36, 32), ">", false)) { idx = Mathf.Max(idx - 1, 0); shown = null; }
+            if (Button(R(1496, 16, 80, 32), "Close", false)) open = false;
         }
 
-        private static void DrawSources(Run run, Rect panel)
+        // ---- Briefing -----------------------------------------------------------------------------------------
+
+        private static void Briefing()
         {
-            var st = Styles;
-            var c = Panel(panel, "Sources");
-            float chh = 22, rh = Mathf.Max(26, Settings.BodySize.Value + 10);
-            float right = c.xMax - 6;
-            float cShare = 54, cDps = 84, cTotal = 96;
-            GUI.Label(new Rect(right - cShare, c.y, cShare, chh), "Share", st.ColR);
-            GUI.Label(new Rect(right - cShare - cDps, c.y, cDps, chh), "DPS", st.ColR);
-            GUI.Label(new Rect(right - cShare - cDps - cTotal, c.y, cTotal, chh), "Total", st.ColR);
-            GUI.Label(new Rect(c.x + 30, c.y, 100, chh), "Source", st.ColL);
-            Gfx.Fill(new Rect(c.x + 4, c.y + chh - 1, c.width - 8, 1), A(Amber, 0.4f));
+            Headline();
+            FindingsPanel();
+            Sources();
+            Graph();
+            Depths();
+        }
 
-            float y = c.y + chh + 2;
-            int visible = Mathf.Max(1, (int)((c.yMax - y) / (rh + 2)));
-            listTop = Mathf.Clamp(listTop, 0, Mathf.Max(0, order.Length - visible));
-            double top = order.Length > 0 ? Math.Max(1, run.Sources[order[0]].Total) : 1;
-            for (int r = listTop; r < order.Length && r < listTop + visible; r++)
+        private static void Headline()
+        {
+            var run = D.Run;
+            Panel(R(24, 70, 456, 150), null, null);
+            T(R(46, 82, 200, 18), "Total damage", 13, Txt.Dim);
+            // the big number shrinks to fit in front of the sparkline
+            string hero = Fmt.Num(run.Total);
+            float hw = Txt.Width(hero, Txt.Head, Fs(52)), hs = hw > 215f * u ? 52f * 215f * u / hw : 52f;
+            T(R(43, 98, 222, 60), hero, hs, Color.white, TextAnchor.MiddleLeft, Txt.Head);
+            var sp = R(268, 88, 190, 62);
+            int n = Spark(D.DpsAll, sp, D.Peak, bufA);
+            if (n > 1)
             {
-                int src = order[r];
-                var s = run.Sources[src];
-                bool off = src < 64 && Hidden[src];
-                var row = new Rect(c.x + 4, y, c.width - 8, rh);
-                bool hover = row.Contains(mouse);
-                Gfx.Fill(row, hover ? new Color(0.14f, 0.11f, 0.05f, 1f) : new Color(0.06f, 0.07f, 0.08f, 1f));
-                var bar = new Rect(row.x, row.y, Mathf.Max(2f, row.width * (float)(s.Total / top)), row.height);
-                Gfx.TypedBar(bar, s.Dmg, s.Type, s.Color, off ? 0.18f : 0.8f);
-                if (src == sel) Gfx.Rim(row, Amber, 2f);
-                else if (hover) Gfx.Rim(row, A(Amber, 0.6f), 1f);
-
-                var box = new Rect(row.x + 6, y + rh / 2 - 7, 14, 14);
-                var boxCol = LineColor(run, src);
-                if (off) Gfx.Rim(box, boxCol, 2f); else Gfx.Fill(box, boxCol);
-                float nx = row.x + 28;
-                var icon = Hud.IconFor(s);
-                if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(nx, y + 3, rh - 6, rh - 6), icon); nx += rh - 2; }
-                st.Draw(new Rect(nx, y, row.xMax - nx - cShare - cDps - cTotal - 10, rh), s.Name, st.Body, st.BodyD);
-                double pct = run.Total > 0 ? s.Total * 100 / run.Total : 0;
-                st.Draw(new Rect(right - cShare, y, cShare, rh), Fmt.Pct(pct), st.Num, st.NumD);
-                st.Draw(new Rect(right - cShare - cDps, y, cDps, rh), Fmt.Num(s.Dps), st.Num, st.NumD);
-                st.Draw(new Rect(right - cShare - cDps - cTotal, y, cTotal, rh), Fmt.Num(s.Total), st.Num, st.NumD);
-
-                if (Clicked(box)) { if (src < 64) Hidden[src] = !Hidden[src]; }
-                else if (Clicked(row)) sel = sel == src ? -1 : src;
-                if (hover) { hoverSrc = src; ShowTip(SourceTip(run, s)); }
-                y += rh + 2;
+                Gfx.Area(bufA, n, sp.yMax, A(Gfx.Amber, 0.12f));
+                Gfx.Lines(bufA, n, Gfx.Amber, 2f * u);
+                float px = sp.x + sp.width * D.T[D.PeakK] / D.Dur, py = sp.yMax - sp.height * 0.92f;
+                Gfx.Disc(new Vector2(px, py), 5f * u, PanelBg);
+                Gfx.Disc(new Vector2(px, py), 3.5f * u, Gfx.Amber);
             }
-            if (order.Length > visible)
-                GUI.Label(new Rect(c.x, c.yMax - 18, c.width - 8, 18), (listTop + 1) + "-" + Mathf.Min(order.Length, listTop + visible) + " of " + order.Length + "  (wheel scrolls)", st.ColR);
-        }
+            T(R(250, 152, 208, 16), "DPS over the run, peak " + Fmt.Short(D.Peak), 11, Txt.Dim, TextAnchor.MiddleRight);
 
-        private static string KindName(SourceRec s)
-        {
-            switch (s.Kind)
+            float cw = (428f - 18f) / 4f;
+            string[] text = { Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0) + " avg DPS", Fmt.Time(D.Dur), "Threat " + run.MaxThreat, run.Rolls > 0 ? Fmt.Share(run.Crits / (double)run.Rolls) + " crit" : "No rolls" };
+            Ico[] ic = { Ico.Dps, Ico.Clock, Ico.Threat, Ico.Crit };
+            Color[] tint = { Txt.Value, Txt.Dim, Threat, Color.white };
+            for (int j = 0; j < 4; j++)
             {
-                case Kind.Weapon: return "Weapon";
-                case Kind.Dot: return "Damage over time";
-                case Kind.Hazard: return "Hazard";
-                case Kind.Untracked: return "Not attributed";
-                case Kind.Direct: return "Direct";
-                case Kind.Artifact: return "Artifact";
-            }
-            return "";
-        }
-
-        private static Tip SourceTip(Run run, SourceRec s)
-        {
-            var t = new Tip { Title = s.Name, Accent = s.Color, Icon = Hud.IconFor(s) };
-            t.Sub = KindName(s) + (s.Type >= 0 ? "  -  " + Names.Damage[s.Type] : "");
-            t.Add("Total", Fmt.Full(s.Total));
-            t.Add("Share of run", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0));
-            t.Add("DPS (average)", Fmt.Num(s.Dps));
-            double mix = 0;
-            for (int k = 0; k < 6; k++) mix += s.Dmg[k];
-            if (mix > 0)
-                for (int k = 0; k < 6; k++)
-                    if (s.Dmg[k] / mix >= 0.01) t.Add(Names.Damage[k] + " damage", Fmt.Pct(s.Dmg[k] * 100 / mix), Names.DamageColor[k]);
-            if (s.Hits > 0)
-            {
-                t.Add("Crit rate", Fmt.Pct(s.Crits * 100.0 / s.Hits));
-                t.Add("Super crit rate", Fmt.Pct(s.Supers * 100.0 / s.Hits));
-            }
-            if (s.Stacks > 0) t.Add("Status applied", Fmt.Full(s.Stacks));
-            t.Foot = "Click for details";
-            return t;
-        }
-
-        private static bool Live(Run run, int s) => metric == 2 || (s < run.Sources.Count && Used(run.Sources[s]));
-
-        private static double Value(Run run, int i, int series, int window)
-        {
-            var s = run.Samples[i];
-            if (metric == 2) return s.Stat[series + 1];
-            double now = series < s.Cum.Length ? s.Cum[series] : 0;
-            if (metric == 0) return now;
-            int j = Mathf.Max(0, i - window);
-            var p = run.Samples[j];
-            double before = series < p.Cum.Length ? p.Cum[series] : 0;
-            float dt = s.T - p.T;
-            return dt > 0.1f ? (now - before) / dt : 0;
-        }
-
-        private static bool Visible(Run run, int series)
-        {
-            if (metric == 2) return run.StatusGlobal[series + 1] > 0;
-            return Live(run, series) && (series >= 64 || !Hidden[series]);
-        }
-
-        private static Color SeriesColor(Run run, int series) => metric == 2 ? Names.StatusColor[series + 1] : LineColor(run, series);
-
-        private static string SeriesName(Run run, int series) => metric == 2 ? Names.Status[series + 1] : run.Sources[series].Name;
-
-        // Every tracked event is a milestone. The one exception is "upgrade", saved by runs before 0.4.0: each one is an
-        // exact copy of a level up at the same moment for the same weapon, so the level up marker already shows it.
-        private static bool Milestone(Ev ev) => ev.Kind != "upgrade";
-
-        private static readonly Color StageCol = new Color(0.96f, 0.64f, 0.12f), ThreatCol = new Color(1f, 0.42f, 0.22f);
-
-        private static Color EventColor(Ev ev)
-        {
-            switch (ev.Kind)
-            {
-                case "stage": return StageCol;
-                case "threat": return ThreatCol;
-                case "damagetype":
-                {
-                    // "Carrier Drone: Fire to Electrical" takes the color of the type it changed to
-                    string t = ev.Text ?? "";
-                    for (int i = 0; i < Names.Damage.Length; i++) if (t.EndsWith(" to " + Names.Damage[i], StringComparison.Ordinal)) return Names.DamageColor[i];
-                    return new Color(0.5f, 0.9f, 1f);
-                }
-                case "weapon": return new Color(1f, 0.85f, 0.2f);
-                case "artifact": return new Color(0.8f, 0.5f, 1f);
-                case "overclock": return new Color(1f, 0.55f, 0.2f);
-                case "objective": return new Color(0.45f, 1f, 0.55f);
-                case "secondary": return new Color(0.35f, 0.85f, 0.75f);
-                case "boss": return new Color(1f, 0.3f, 0.3f);
-                case "pod": return new Color(1f, 1f, 1f);
-                default: return new Color(0.5f, 0.9f, 1f);
+                var r = R(38 + j * (cw + 6), 184, cw, 30);
+                bool hot = Hot(r);
+                Gfx.Fill(r, hot ? RowHot : C(0x111C1F));
+                Gfx.Rim(r, new Color(1f, 1f, 1f, hot ? 0.18f : 0.06f), 1f);
+                Icons.Draw(new Rect(r.x + 7 * u, r.y + 7 * u, 16 * u, 16 * u), ic[j], tint[j]);
+                T(new Rect(r.x + 28 * u, r.y, r.width - 30 * u, r.height), text[j], 13, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+                if (hot) ShowTip(KpiTip(j), r);
             }
         }
 
-        // The words shown beside a milestone line.
-        private static string EventLabel(Ev ev)
+        private static TipData KpiTip(int j)
         {
-            string t = ev.Text ?? "";
-            if (ev.Kind == "weapon" && t.StartsWith("New weapon: ")) return "+ " + t.Substring(12);
-            if (ev.Kind == "artifact" && t.StartsWith("Artifact: ")) return t.Substring(10);
-            if (ev.Kind == "level")
+            var run = D.Run;
+            var t = new TipData();
+            switch (j)
             {
-                int k = t.LastIndexOf(" level ");
-                if (k > 0) return t.Substring(0, k) + " Lv " + t.Substring(k + 7);
-            }
-            if (ev.Kind == "overclock") { int k = t.IndexOf(" overclock: "); if (k > 0) return t.Substring(0, k) + " OC"; }
-            if (ev.Kind == "stage" && t.StartsWith("Stage ")) return "Depth " + t.Substring(6);
-            if (ev.Kind == "damagetype")
-            {
-                int c = t.IndexOf(": "), k = t.LastIndexOf(" to ");
-                if (c > 0 && k > c) return t.Substring(0, c) + " now " + t.Substring(k + 4);
-            }
-            return t;
-        }
-
-        private static bool Mentions(Ev ev, SourceRec s) => ev.Text != null && s != null && ev.Text.IndexOf(s.Name, StringComparison.Ordinal) >= 0;
-
-        private static void DrawGraph(Run run, Rect panel, float wh)
-        {
-            var st = Styles;
-            var c = Panel(panel, Metrics[metric]);
-            var smp = run.Samples;
-            if (smp.Count < 2) { st.Draw(c, "Not enough samples in this run", st.Body, st.BodyD); return; }
-
-            float tMax = smp[smp.Count - 1].T, interval = Mathf.Max(0.5f, smp[1].T - smp[0].T);
-            int window = Mathf.Max(1, Mathf.RoundToInt(10f / interval));
-            if (v1 <= v0 || v1 > tMax + 0.01f) { v0 = 0; v1 = tMax; }
-            float strip = Mathf.Clamp(c.height * 0.30f, 90f, 170f);
-            var plot = new Rect(c.x + 72, c.y + strip + 4, c.width - 92, c.height - strip - 34);
-
-            if (wh != 0 && plot.Contains(mouse))
-            {
-                float t = Mathf.Lerp(v0, v1, (mouse.x - plot.x) / plot.width), a = (t - v0) / (v1 - v0);
-                float span = Mathf.Clamp((v1 - v0) * (wh > 0 ? 1.25f : 0.8f), Mathf.Min(10f, tMax), tMax);
-                v0 = Mathf.Clamp(t - span * a, 0, tMax - span);
-                v1 = v0 + span;
-            }
-            float view = v1 - v0;
-
-            int i0 = Mathf.Max(0, Mathf.FloorToInt((v0 - smp[0].T) / interval) - 1), i1 = Mathf.Min(smp.Count - 1, Mathf.CeilToInt((v1 - smp[0].T) / interval) + 1);
-            int n = metric == 2 ? Names.StatusEnd - 1 : run.Sources.Count;
-            double yMax = 1;
-            for (int i = i0; i <= i1; i++)
-                for (int s = 0; s < n; s++)
-                    if (Visible(run, s)) yMax = Math.Max(yMax, Value(run, i, s, window));
-
-            int focus = metric == 2 ? -1 : hoverSrc >= 0 ? hoverSrc : sel;
-            var focusSrc = focus >= 0 && focus < run.Sources.Count ? run.Sources[focus] : null;
-
-            // grid and axis labels
-            for (int t = 0; t <= 4; t++)
-            {
-                float yy = plot.yMax - plot.height * t / 4f;
-                Gfx.Fill(new Rect(plot.x, yy, plot.width, 1), new Color(1f, 1f, 1f, 0.10f));
-                GUI.Label(new Rect(c.x + 2, yy - 10, 66, 20), Fmt.Num(yMax * t / 4), st.ColR);
-            }
-            for (int t = 0; t <= 5; t++)
-            {
-                float xx = plot.x + plot.width * t / 5f;
-                GUI.Label(new Rect(Mathf.Min(xx - 34, c.xMax - 68), plot.yMax + 4, 68, 20), Fmt.Time(v0 + view * t / 5f), st.Cen);
-            }
-
-            // stage bands and dividers
-            for (int k = 0; k < Stages.Count; k++)
-            {
-                var sg = Stages[k];
-                float xa = plot.x + plot.width * (sg.T0 - v0) / view, xb = plot.x + plot.width * (sg.T1 - v0) / view;
-                if (k == hoverStage)
-                {
-                    float ca = Mathf.Max(plot.x, xa), cb = Mathf.Min(plot.xMax, xb);
-                    if (cb > ca) Gfx.Fill(new Rect(ca, plot.y, cb - ca, plot.height), A(Amber, 0.12f));
-                }
-                if (xa < plot.x || xa > plot.xMax) continue;
-                if (k > 0) Gfx.Fill(new Rect(xa, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.28f));
-            }
-
-            // Milestones: a thin line from the label strip down through the plot. Boss, objective and drop pod lines are
-            // stronger than level ups, so the busy stretches stay readable. Labels are placed by importance and a label
-            // is skipped when it would sit on top of one already placed.
-            var stripRect = new Rect(plot.x, c.y + 2, plot.width, strip - 22);
-            float labelH = st.ColL.fontSize + 5;
-            float labelLen = stripRect.height - 12f;
-            int maxChars = Mathf.Max(6, (int)(labelLen / (st.ColL.fontSize * 0.60f)));
-            float bandTop = plot.y - 25f; // stage tags live between the label strip and the plot, so lines skip that band
-            bool onMarker = false;
-            Tip evTip = null;
-            foreach (var m in Marks)
-            {
-                if (m.T < v0 || m.T > v1) continue;
-                float xx = plot.x + plot.width * (m.T - v0) / view;
-                bool match = false;
-                if (focusSrc != null) foreach (var ev in m.Evs) if (Mentions(ev, focusSrc)) { match = true; break; }
-                float alpha = m.Prio >= 3 ? 0.55f : m.Prio == 2 ? 0.34f : m.Prio == 1 ? 0.24f : 0.13f;
-                if (focusSrc != null) alpha = match ? 0.95f : alpha * 0.3f;
-                float lw = match ? 2f : m.Prio >= 3 ? 1.5f : 1f;
-                Gfx.Fill(new Rect(xx - lw * 0.5f, stripRect.yMax, lw, Mathf.Max(1f, bandTop - stripRect.yMax)), A(m.Col, alpha));
-                Gfx.Fill(new Rect(xx - lw * 0.5f, plot.y, lw, plot.yMax - plot.y), A(m.Col, alpha));
-                Gfx.Fill(new Rect(xx - 2.5f, stripRect.yMax - 2.5f, 5, 5), A(m.Col, Mathf.Min(1f, alpha + 0.4f)));
-
-                if (Mathf.Abs(mouse.x - xx) < 5f && mouse.y > stripRect.y && mouse.y < plot.y + 8)
-                {
-                    onMarker = true;
-                    if (evTip == null)
+                case 0: t.Title = "Average DPS"; t.Icon = Icons.Get(Ico.Dps); t.IconTint = Txt.Value; t.Sub = "Total damage over run time"; t.Note = "Includes the slow early depths, so late game DPS is much higher. The sparkline shows how it built up."; break;
+                case 1: t.Title = "Duration"; t.Icon = Icons.Get(Ico.Clock); t.Sub = "From landing to the end screen"; t.Note = "Pauses are not counted."; break;
+                case 2: t.Title = "Max threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = Threat; t.Sub = "Highest threat reached"; t.Note = "Threat rises late in a run and makes enemies tougher. The orange ribbon under the graph shows when it climbed."; break;
+                default:
+                    t.Title = "Crit rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = "Share of weapon hits that crit";
+                    if (run.Rolls > 0)
                     {
-                        evTip = new Tip { Title = Fmt.Time(m.T), Sub = "Milestone", Accent = m.Col };
-                        foreach (var ev in m.Evs) evTip.Add(ev.Text, null);
+                        t.Row(Fmt.Share(run.Crits / (double)run.Rolls), "crit", Icons.Get(Ico.Crit));
+                        t.Row(Fmt.Share(run.ChanceSum / run.Rolls), "average base chance", Icons.Get(Ico.Info), Txt.Dim);
+                        t.Row(Fmt.Share(run.Supers / (double)run.Rolls), "super crit", Icons.Get(Ico.SuperCrit), Txt.Value);
                     }
-                    if (click && Mathf.Abs(cp.x - xx) < 5f) pin = Mathf.Clamp(Mathf.RoundToInt((m.T - smp[0].T) / interval), 0, smp.Count - 1);
-                }
+                    t.Note = "When the crit rate sits close to the base chance, your crits were about what the odds say.";
+                    break;
             }
-            if (evTip != null) ShowTip(evTip);
-
-            placedX.Clear();
-            for (int level = 4; level >= 0; level--)
-            {
-                foreach (var m in Marks)
-                {
-                    if (m.T < v0 || m.T > v1) continue;
-                    bool match = false;
-                    if (focusSrc != null) foreach (var ev in m.Evs) if (Mentions(ev, focusSrc)) { match = true; break; }
-                    if ((match ? 4 : m.Prio) != level) continue;
-                    float xx = plot.x + plot.width * (m.T - v0) / view;
-                    bool free = true;
-                    for (int q = 0; q < placedX.Count; q++) if (Mathf.Abs(placedX[q] - xx) < labelH) { free = false; break; }
-                    if (!free) continue;
-                    placedX.Add(xx);
-                    string text = m.Label.Length > maxChars ? m.Label.Substring(0, maxChars - 2) + ".." : m.Label;
-                    var saved = GUI.matrix;
-                    float py = stripRect.yMax - 8f;
-                    GUIUtility.RotateAroundPivot(-90f, new Vector2(xx, py));
-                    var old = GUI.color;
-                    GUI.color = new Color(1f, 1f, 1f, focusSrc != null && !match ? 0.3f : 1f);
-                    GUI.Label(new Rect(xx, py - labelH * 0.5f, labelLen, labelH), text, st.ColL);
-                    GUI.color = old;
-                    GUI.matrix = saved;
-                }
-            }
-
-            // Stage names sit above the plot on a dark tag, so the milestone lines do not run through the text.
-            for (int k = 0; k < Stages.Count; k++)
-            {
-                var sg = Stages[k];
-                float xa = plot.x + plot.width * (sg.T0 - v0) / view;
-                if (xa < plot.x - 1 || xa > plot.xMax) continue;
-                var label = new Rect(xa + 3, plot.y - 22, 84, 19);
-                Gfx.Fill(label, new Color(0.03f, 0.05f, 0.06f, 0.92f));
-                Gfx.Rim(label, A(Amber, k == hoverStage ? 0.9f : 0.35f), 1f);
-                GUI.Label(label, "Depth " + (sg.Depth + 1), st.Cen);
-                if (Clicked(label)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
-            }
-
-            // lines
-            if (pts.Length < i1 - i0 + 2) pts = new Vector2[(i1 - i0 + 2) * 2];
-            for (int s = 0; s < n; s++)
-            {
-                if (!Visible(run, s)) continue;
-                var col = SeriesColor(run, s);
-                bool isFocus = metric != 2 && s == focus;
-                if (metric != 2 && focus >= 0 && !isFocus) col.a = 0.28f;
-                int count = 0;
-                for (int i = i0; i <= i1; i++)
-                {
-                    float px = Mathf.Clamp(plot.x + plot.width * (smp[i].T - v0) / view, plot.x, plot.xMax);
-                    pts[count++] = new Vector2(px, plot.yMax - plot.height * (float)(Value(run, i, s, window) / yMax));
-                }
-                Gfx.Lines(pts, count, col, isFocus ? 4f : 2f);
-            }
-
-            // pin and hover
-            if (pin >= smp.Count) pin = -1;
-            if (pin >= 0)
-            {
-                float xx = plot.x + plot.width * (smp[pin].T - v0) / view;
-                if (xx >= plot.x && xx <= plot.xMax) Gfx.Fill(new Rect(xx - 1, plot.y, 2, plot.height), Amber);
-            }
-            if (plot.Contains(mouse) && !onMarker)
-            {
-                int i = Mathf.Clamp(Mathf.RoundToInt((v0 + view * (mouse.x - plot.x) / plot.width - smp[0].T) / interval), 0, smp.Count - 1);
-                float xx = plot.x + plot.width * (smp[i].T - v0) / view;
-                Gfx.Fill(new Rect(xx, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.6f));
-                ShowTip(MomentTip(run, i, window, false));
-                if (Clicked(plot)) pin = pin == i ? -1 : i;
-            }
-            if (pin >= 0)
-            {
-                var pt = MomentTip(run, pin, window, true);
-                DrawTip(pt, new Vector2(plot.x + 20, plot.y + 20), new Rect(plot.x, plot.y, plot.width, plot.height));
-            }
-        }
-
-        private static Tip MomentTip(Run run, int i, int window, bool pinned)
-        {
-            var s = run.Samples[i];
-            var t = new Tip { Title = (pinned ? "Pinned  " : "") + Fmt.Time(s.T), Sub = "Depth " + (s.Depth + 1) + "   Threat " + s.Threat };
-            var vals = new List<KeyValuePair<double, int>>();
-            int n = metric == 2 ? Names.StatusEnd - 1 : run.Sources.Count;
-            for (int k = 0; k < n; k++)
-            {
-                if (!Visible(run, k)) continue;
-                double v = Value(run, i, k, window);
-                if (v > 0) vals.Add(new KeyValuePair<double, int>(v, k));
-            }
-            vals.Sort((a, b) => b.Key.CompareTo(a.Key));
-            for (int k = 0; k < Mathf.Min(9, vals.Count); k++) t.Add(SeriesName(run, vals[k].Value), Fmt.Num(vals[k].Key), SeriesColor(run, vals[k].Value));
-            if (vals.Count == 0) t.Add("Nothing happening", null);
             return t;
         }
 
-        private static void DrawStages(Run run, Rect panel)
+        // Points for a sparkline across a rect, scaled to max. Returns how many were written.
+        private static int Spark(float[] a, Rect r, float max, Vector2[] buf)
         {
-            var st = Styles;
-            var c = Panel(panel, "Stages");
-            hoverStage = -1;
-            float rh = Mathf.Max(24, Settings.BodySize.Value + 8), x = c.x + 8, w = c.width - 16;
-            float[] col = { 0f, 0.16f, 0.40f, 0.62f, 0.82f };
-            string[] head = { "Stage", "Time", "Damage", "DPS", "Threat" };
-            for (int k = 0; k < head.Length; k++) GUI.Label(new Rect(x + w * col[k], c.y, w * 0.2f, 22), head[k], st.ColL);
-            Gfx.Fill(new Rect(c.x + 4, c.y + 21, c.width - 8, 1), A(Amber, 0.4f));
-            float y = c.y + 24;
-            for (int k = 0; k < Stages.Count && y + rh <= c.yMax; k++)
-            {
-                var sg = Stages[k];
-                var row = new Rect(c.x + 4, y, c.width - 8, rh);
-                bool hover = row.Contains(mouse);
-                Gfx.Fill(row, hover ? new Color(0.14f, 0.11f, 0.05f) : new Color(0.06f, 0.07f, 0.08f));
-                if (hover) { hoverStage = k; Gfx.Rim(row, A(Amber, 0.6f), 1f); }
-                float dt = Mathf.Max(1f, sg.T1 - sg.T0);
-                st.Draw(new Rect(x + w * col[0], y, w * 0.16f, rh), "Stage " + (sg.Depth + 1), st.Body, st.BodyD);
-                GUI.Label(new Rect(x + w * col[1], y, w * 0.24f, rh), Fmt.Time(sg.T0) + " - " + Fmt.Time(sg.T1), Styles.Body);
-                GUI.Label(new Rect(x + w * col[2], y, w * 0.2f, rh), Fmt.Num(sg.Dmg), Styles.Body);
-                GUI.Label(new Rect(x + w * col[3], y, w * 0.2f, rh), Fmt.Num(sg.Dmg / dt), Styles.Body);
-                GUI.Label(new Rect(x + w * col[4], y, w * 0.18f, rh), sg.Threat.ToString(), Styles.Body);
-                if (Clicked(row)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
-                y += rh + 2;
-            }
+            if (a == null || a.Length < 2 || max <= 0) return 0;
+            int step = Mathf.Max(1, Mathf.CeilToInt(a.Length / Mathf.Max(8f, r.width / 2f)));
+            int n = 0;
+            for (int k = 0; k < a.Length && n < buf.Length - 1; k += step)
+                buf[n++] = new Vector2(r.x + r.width * D.T[k] / D.Dur, r.yMax - r.height * 0.92f * a[k] / max);
+            buf[n++] = new Vector2(r.x + r.width * D.T[a.Length - 1] / D.Dur, r.yMax - r.height * 0.92f * a[a.Length - 1] / max);
+            return n;
         }
 
-        private static void DrawDetails(Run run, Rect panel)
+        private static void FindingsPanel()
         {
-            var st = Styles;
-            bool one = sel >= 0 && sel < run.Sources.Count;
-            var c = Panel(panel, one ? "Details" : "Run Summary");
-            float x = c.x + 10, y = c.y + 6, w = c.width - 20, lh = Settings.BodySize.Value + 6;
-            float limit = c.yMax - lh;
-            rowIndex = 0;
-            float cardH = Mathf.Max(46, Settings.NumberSize.Value + 28), cw = (w - 12) / 3f;
-
-            if (!one)
+            var c = Panel(R(24, 232, 456, 232), "Findings", "Hover one to see it on the graph");
+            float y = 268;
+            for (int j = 0; j < D.Finds.Count && j < 5; j++)
             {
-                double avg = run.Duration > 0 ? run.Total / run.Duration : 0;
-                KpiCard(new Rect(x, y, cw, cardH), "Total Damage", Fmt.Num(run.Total), Names.DamageColor[2]);
-                KpiCard(new Rect(x + cw + 6, y, cw, cardH), "Average DPS", Fmt.Num(avg), Names.DamageColor[0]);
-                KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "Duration", Fmt.Time(run.Duration), Names.DamageColor[1]);
-                y += cardH + 8;
-                if (run.Rolls > 0)
+                var f = D.Finds[j];
+                var r = R(32, y, 440, 36);
+                bool hot = Hot(r);
+                Gfx.Fill(r, hot ? A(Gfx.Amber, 0.14f) : new Color(1f, 1f, 1f, 0.025f));
+                if (hot) Gfx.Fill(new Rect(r.x, r.y, 3 * u, r.height), Gfx.Amber);
+                var box = new Rect(r.x + 5 * u, r.y + 5 * u, 26 * u, 26 * u);
+                Gfx.Fill(box, new Color(1f, 1f, 1f, 0.04f));
+                Icons.Draw(new Rect(box.x + 4 * u, box.y + 4 * u, 18 * u, 18 * u), f.Icon, f.Tint);
+                float tx = box.xMax + 10 * u, lw = Txt.Width(f.Lead, Txt.Body, Fs(14));
+                T(new Rect(tx, r.y, lw + 4, r.height), f.Lead, 14, Txt.Main);
+                if (!string.IsNullOrEmpty(f.Rest)) T(new Rect(tx + lw + 5 * u, r.y, r.xMax - tx - lw - 8 * u, r.height), f.Rest, 14, Txt.Dim);
+                if (hot)
                 {
-                    Row(ref y, x, w, lh, "Crit rate", Fmt.Pct(run.Crits * 100.0 / run.Rolls) + "  (base chance " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ")", limit);
-                    Row(ref y, x, w, lh, "Super crit rate", Fmt.Pct(run.Supers * 100.0 / run.Rolls), limit);
+                    if (f.Focus >= 0) focusNext = f.Focus;
+                    if (f.Span) { spanNext = true; spanNextA = f.A; spanNextB = f.B; }
+                    var t = new TipData { Title = f.Title, Sub = "Finding", Icon = Icons.Get(f.Icon), IconTint = f.Tint, Note = f.Note };
+                    foreach (var row in f.Rows) t.Row(row[0], row[1], Icons.Get(Ico.Dps), Txt.Value);
+                    ShowTip(t, r);
                 }
-                Row(ref y, x, w, lh, "Total damage (exact)", Fmt.Full(run.Total), limit);
-                bool any = false;
-                for (int k = 1; k < Names.StatusEnd; k++) if (run.StatusGlobal[k] > 0) any = true;
-                if (any && y < limit) { GUI.Label(new Rect(x, y + 4, w, lh), "Status Applied", st.ColL); y += lh + 2; }
+                y += 39;
+            }
+            if (D.Finds.Count == 0) T(R(40, 270, 420, 30), "Not enough in this run to say much yet.", 14, Txt.Dim);
+        }
+
+        private static void Sources()
+        {
+            var run = D.Run;
+            var c = Panel(R(24, 476, 456, 410), "Sources", "Line style matches the graph");
+            int visible = 8;
+            var listRect = R(24, 506, 456, visible * 37 + 6);
+            if (Hot(listRect) && wh != 0) { srcTop = Mathf.Clamp(srcTop + (wh > 0 ? 1 : -1), 0, Mathf.Max(0, D.Order.Length - visible)); wh = 0; }
+            srcTop = Mathf.Clamp(srcTop, 0, Mathf.Max(0, D.Order.Length - visible));
+            double top = D.Order.Length > 0 ? Math.Max(1, run.Sources[D.Order[0]].Total) : 1;
+            float y = 512;
+            for (int j = srcTop; j < D.Order.Length && j < srcTop + visible; j++)
+            {
+                int i = D.Order[j];
+                var s = run.Sources[i];
+                var r = R(32, y, 440, 34);
+                bool hot = Hot(r), on = Focus == i;
+                Gfx.Fill(r, on ? RowHot : RowBg);
+                Gfx.Fill(new Rect(r.x, r.y, r.width * (float)(s.Total / top), r.height), A(D.Col[i], on ? 0.28f : 0.13f));
+                if (pinned == i) Gfx.Rim(r, Gfx.Amber, 1f);
+                else if (on) Gfx.Rim(r, A(Gfx.Amber, 0.6f), 1f);
+                Chip(new Rect(r.x + 6 * u, r.y + 6 * u, 22 * u, 22 * u), s, D.Col[i]);
+                LineKey(new Rect(r.x + 36 * u, r.y, 22 * u, r.height), D.Col[i], D.Sib[i], 2.5f * u);
+                float nx = r.x + 66 * u;
+                float nw = Txt.Width(s.Name, Txt.Body, Fs(14));
+                T(new Rect(nx, r.y, nw + 4, r.height), s.Name, 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+                float bx = nx + nw + 8 * u, bs = 13 * u, limit = r.xMax - 76 * u;
+                if (s.Kind == Kind.Dot && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Dot, Txt.Dim); bx += bs + 3 * u; }
+                if (s.Kind == Kind.Artifact && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Artifact, KindColor("artifact")); bx += bs + 3 * u; }
+                if (s.Hits > 0 && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Crit, Txt.Main); bx += bs + 3 * u; }
                 for (int k = 1; k < Names.StatusEnd; k++)
-                    if (run.StatusGlobal[k] > 0) StatusBar(ref y, x, w, lh, k, run.StatusGlobal[k], run.StatusGlobal, limit);
-                if (run.Frozen > 0)
+                    if (s.Status[k] > 0 && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Icons.Status(k), Names.StatusColor[k], false); bx += bs + 3 * u; }
+                T(new Rect(r.xMax - 74 * u, r.y, 66 * u, r.height), D.TotalText[i], 14, Txt.Value, TextAnchor.MiddleRight);
+                if (hot)
                 {
-                    string rate = run.Duration > 0 ? "  (" + (run.Frozen / run.Duration).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " per second)" : "";
-                    Row(ref y, x, w, lh, "Enemies frozen", Fmt.Full(run.Frozen) + rate, limit);
+                    focusNext = i;
+                    ShowTip(SourceTip(i), r);
+                    if (Clicked(r)) pinned = pinned == i ? -1 : i;
                 }
-                if (run.Spread[4] > 0 || run.Spread[5] > 0)
-                    Row(ref y, x, w, lh, "Spread to nearby", "Electrocute " + Fmt.Num(run.Spread[4]) + "   Corrode " + Fmt.Num(run.Spread[5]), limit);
-                if (y < limit) GUI.Label(new Rect(x, y + 6, w, lh), "Click a source to inspect it.", st.ColL);
-                return;
+                y += 37;
             }
+            if (D.Order.Length > visible) T(R(32, 806, 440, 14), (srcTop + 1) + " to " + Mathf.Min(D.Order.Length, srcTop + visible) + " of " + D.Order.Length + ", wheel scrolls", 11, Txt.Faint, TextAnchor.MiddleRight);
 
-            var s = run.Sources[sel];
-            float ih = lh + 8;
-            var icon = Hud.IconFor(s);
-            Gfx.Fill(new Rect(x, y, 4, ih), s.Color);
-            float nx = x + 10;
-            if (icon != null && Settings.ShowReviewIcons.Value) { Icons.Draw(new Rect(nx, y + 2, ih - 4, ih - 4), icon); nx += ih + 2; }
-            GUI.Label(new Rect(nx, y, w - nx + x - ih - 4, ih), s.Name, st.Head);
-            var ti = Icons.Type(s.Type);
-            if (ti != null && Settings.ShowReviewIcons.Value) Icons.Draw(new Rect(x + w - ih, y + 2, ih - 4, ih - 4), ti);
-            y += ih + 4;
-            GUI.Label(new Rect(x, y, w, lh - 2), KindName(s) + (s.Type >= 0 ? "  -  " + Names.Damage[s.Type] + " damage" : ""), st.ColL);
-            y += lh;
-
-            KpiCard(new Rect(x, y, cw, cardH), "Total", Fmt.Num(s.Total), s.Color);
-            KpiCard(new Rect(x + cw + 6, y, cw, cardH), "Share", Fmt.Pct(run.Total > 0 ? s.Total * 100 / run.Total : 0), s.Color);
-            KpiCard(new Rect(x + 2 * (cw + 6), y, cw, cardH), "Average DPS", Fmt.Num(s.Dps), s.Color);
-            y += cardH + 8;
-
-            var smp = run.Samples;
-            float interval = smp.Count > 1 ? Mathf.Max(0.5f, smp[1].T - smp[0].T) : 2f;
-            int window = Mathf.Max(1, Mathf.RoundToInt(10f / interval));
-            float first = -1, peakT = 0;
-            double peak = 0;
-            for (int i = 0; i < smp.Count; i++)
+            // status applied, whole run, as one segmented bar
+            T(R(32, 822, 300, 18), "Status applied", 12, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
+            double sum = 0;
+            for (int k = 1; k < Names.StatusEnd; k++) sum += run.StatusGlobal[k];
+            var bar = R(32, 844, 440, 30);
+            if (sum <= 0) { T(bar, "No statuses this run", 12, Txt.Dim); return; }
+            float x = bar.x;
+            int[] order = { 3, 5, 4, 1, 2 };
+            foreach (int k in order)
             {
-                double now = sel < smp[i].Cum.Length ? smp[i].Cum[sel] : 0;
-                if (first < 0 && now > 0) first = smp[i].T;
-                int j = Mathf.Max(0, i - window);
-                double before = sel < smp[j].Cum.Length ? smp[j].Cum[sel] : 0;
-                float dt = smp[i].T - smp[j].T;
-                if (dt > 0.1f && (now - before) / dt > peak) { peak = (now - before) / dt; peakT = smp[i].T; }
+                if (run.StatusGlobal[k] <= 0) continue;
+                float w = Mathf.Max(6f * u, bar.width * (float)(run.StatusGlobal[k] / sum));
+                var seg = new Rect(x, bar.y, Mathf.Min(w, bar.xMax - x) - 2, bar.height);
+                if (seg.width < 1) break;
+                bool hot = Hot(seg);
+                Gfx.Fill(seg, Names.StatusColor[k]);
+                if (hot) Gfx.Rim(seg, Color.white, 2f);
+                float is_ = 16 * u;
+                if (seg.width > is_ + 6 * u) Icons.Draw(new Rect(seg.x + 5 * u, seg.y + (seg.height - is_) / 2, is_, is_), Icons.Status(k), Gfx.Ink, false);
+                string label = Names.Status[k] + " " + Fmt.Short(run.StatusGlobal[k]);
+                if (seg.width > Txt.Width(label, Txt.Head, Fs(12)) + is_ + 16 * u) T(new Rect(seg.x + is_ + 9 * u, seg.y, seg.width - is_ - 10 * u, seg.height), label, 12, Gfx.Ink, TextAnchor.MiddleLeft, Txt.Head);
+                if (hot)
+                {
+                    var t = new TipData { Title = Names.Status[k], Sub = Fmt.Num(run.StatusGlobal[k]) + " applications", Icon = Icons.Status(k), IconTint = Names.StatusColor[k], Accent = Names.StatusColor[k] };
+                    double credited = 0;
+                    foreach (int i in D.Order) { var s = run.Sources[i]; if (s.Status[k] > 0) { t.Row(Fmt.Num(s.Status[k]), "by " + s.Name, Hud.ChipIcon(s), D.Col[i]); credited += s.Status[k]; } }
+                    if (k == 4 && run.Spread[4] > 0) t.Row(Fmt.Num(run.Spread[4]), "spread to nearby enemies", Icons.Get(Ico.Spread), Txt.Dim);
+                    if (k == 5 && run.Spread[5] > 0) t.Row(Fmt.Num(run.Spread[5]), "spread to nearby enemies", Icons.Get(Ico.Spread), Txt.Dim);
+                    if (k == 1 && run.Frozen > 0) t.Row(Fmt.Num(run.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
+                    if (credited < run.StatusGlobal[k] * 0.98) t.Note = Fmt.Num(run.StatusGlobal[k] - credited) + " had no known source and are counted here but given to no one.";
+                    ShowTip(t, seg);
+                }
+                x += w;
             }
-            Row(ref y, x, w, lh, "Total damage (exact)", Fmt.Full(s.Total), limit);
-            if (first >= 0) Row(ref y, x, w, lh, "First damage", Fmt.Time(first), limit);
-            if (peak > 0) Row(ref y, x, w, lh, "Peak DPS (10 s)", Fmt.Num(peak) + "  at " + Fmt.Time(peakT), limit);
-            if (s.Hits > 0)
-            {
-                Row(ref y, x, w, lh, "Hits", Fmt.Full(s.Hits), limit);
-                Row(ref y, x, w, lh, "Crit rate", Fmt.Pct(s.Crits * 100.0 / s.Hits), limit);
-                Row(ref y, x, w, lh, "Super crit rate", Fmt.Pct(s.Supers * 100.0 / s.Hits), limit);
-            }
-            double mix = 0;
-            int kinds = 0;
-            for (int k = 0; k < 6; k++) { mix += s.Dmg[k]; if (s.Dmg[k] > 0) kinds++; }
-            if (kinds >= 2 && y < limit)
-            {
-                GUI.Label(new Rect(x, y + 4, w, lh), "Damage by Type", st.ColL);
-                y += lh + 2;
-                for (int k = 0; k < 6; k++)
-                    if (s.Dmg[k] / mix >= 0.01) TypeBar(ref y, x, w, lh, k, s.Dmg[k], mix, limit);
-            }
-            if (s.Stacks > 0) Row(ref y, x, w, lh, "Status applied", Fmt.Full(s.Stacks), limit);
-            for (int k = 1; k < Names.StatusEnd; k++)
-                if (s.Status[k] > 0) StatusBar(ref y, x, w, lh, k, s.Status[k], s.Status, limit);
-            if (s.Frozen > 0) Row(ref y, x, w, lh, "Enemies frozen", Fmt.Full(s.Frozen), limit);
         }
 
-        private static void Row(ref float y, float x, float w, float lh, string label, string value, float limit)
+        // ---- Briefing graph -----------------------------------------------------------------------------------
+
+        private const float PW = 852f, PH = 290f, CX = 558f, CY = 132f;
+
+        private static void Graph()
         {
-            if (y > limit) return;
-            if ((rowIndex++ & 1) == 0) Gfx.Fill(new Rect(x - 4, y, w + 8, lh), Zebra);
-            GUI.Label(new Rect(x, y, w * 0.5f, lh), label, Styles.Body);
-            Styles.Draw(new Rect(x + w * 0.4f, y, w * 0.6f, lh), value, Styles.Num, Styles.NumD);
-            y += lh;
+            var run = D.Run;
+            string[] titles = { "Cumulative Damage", "DPS (10 Second Window)", "DPS by Damage Type" };
+            var c = Panel(R(496, 70, 1080, 560), titles[metric], null);
+            if (D.K < 2) { T(R(520, 120, 1000, 30), "This run has no timeline samples to draw.", 15, Txt.Dim); return; }
+            if (HeaderTab(R(1330, 74, 98, 24), "Total Damage", metric == 0)) metric = 0;
+            if (HeaderTab(R(1432, 74, 54, 24), "DPS", metric == 1)) metric = 1;
+            if (HeaderTab(R(1490, 74, 78, 24), "By Type", metric == 2)) metric = 2;
+
+            var plot = R(CX, CY + 110, PW, PH);
+            var strip = R(CX, CY, PW, 86);
+            var lane = R(CX, CY + 86, PW, 24);
+            float view = Mathf.Max(0.01f, v1 - v0);
+            Func<float, float> xOf = t => plot.x + plot.width * (t - v0) / view;
+
+            if (wh != 0 && plot.Contains(mouse)) Zoom(plot);
+
+            // which lines are colored: the hovered or kept source, else the four biggest
+            int focus = Focus;
+            var emph = new List<int>();
+            if (focus >= 0 && focus < D.N) emph.Add(focus);
+            else for (int j = 0; j < D.Order.Length && j < 4; j++) emph.Add(D.Order[j]);
+
+            // legend: line keys for the colored lines, then the milestone icons that explain themselves on hover
+            float lx = ox + 516 * u;
+            if (metric < 2)
+                foreach (int i in emph)
+                {
+                    var s = run.Sources[i];
+                    LineKey(new Rect(lx, oy + 108 * u, 22 * u, 22 * u), D.Col[i], D.Sib[i], 2.5f * u);
+                    float w = Txt.Width(s.Name, Txt.Body, Fs(12));
+                    T(new Rect(lx + 28 * u, oy + 108 * u, w + 4, 22 * u), s.Name, 12, Txt.Main);
+                    lx += w + 46 * u;
+                }
+            else
+                for (int t = 0; t < 6; t++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < D.K; k++) s += D.TypeDps[t][k];
+                    if (s <= 0) continue;
+                    Gfx.Fill(new Rect(lx, oy + 116 * u, 12 * u, 8 * u), Names.DamageColor[t]);
+                    float w = Txt.Width(Names.Damage[t], Txt.Body, Fs(12));
+                    T(new Rect(lx + 16 * u, oy + 108 * u, w + 4, 22 * u), Names.Damage[t], 12, Txt.Main);
+                    lx += w + 30 * u;
+                }
+            string[] keys = { "stage", "boss", "objective", "secondary", "pod", "weapon", "artifact", "overclock", "threat", "level" };
+            float kx = ox + 1554 * u - keys.Length * 25 * u;
+            T(new Rect(kx - 90 * u, oy + 108 * u, 84 * u, 22 * u), "Milestones", 12, Txt.Faint, TextAnchor.MiddleRight);
+            for (int j = 0; j < keys.Length; j++)
+            {
+                var r = new Rect(kx + j * 25 * u, oy + 108 * u, 22 * u, 22 * u);
+                bool hot = Hot(r);
+                IconBox(r, Icons.Get(KindIcon(keys[j])), KindColor(keys[j]), hot, KindColor(keys[j]));
+                if (hot)
+                {
+                    int cnt = 0;
+                    foreach (var ev in D.Evs) if (ev.Kind == keys[j]) cnt++;
+                    var t = new TipData { Title = KindName(keys[j]), Sub = "Milestone icon  ·  " + cnt + " in this run", Icon = Icons.Get(KindIcon(keys[j])), IconTint = KindColor(keys[j]), Accent = KindColor(keys[j]) };
+                    t.Note = keys[j] == "stage" ? "Depths are the shaded bands and tags on the graph." : keys[j] == "threat" ? "Threat is the orange ribbon under the graph." :
+                        keys[j] == "level" ? "Level ups are the small grey ticks along the bottom of the icon lane." : "Events close together share one icon. The number on it says how many.";
+                    ShowTip(t, r);
+                }
+            }
+
+            // depth bands under everything in the plot
+            int hoverStage = -1;
+            for (int j = 0; j < D.Stages.Count; j++)
+            {
+                var sg = D.Stages[j];
+                float xa = Mathf.Max(plot.x, xOf(sg.T0)), xb = Mathf.Min(plot.xMax, xOf(sg.T1));
+                if (xb <= xa) continue;
+                if (j % 2 == 1) Gfx.Fill(new Rect(xa, plot.y, xb - xa, plot.height), new Color(1f, 1f, 1f, 0.028f));
+                if (j > 0 && xOf(sg.T0) >= plot.x) Gfx.Fill(new Rect(xOf(sg.T0), plot.y, 1, plot.height), A(Gfx.Amber, 0.28f));
+            }
+
+            // grid and y labels
+            double ymax = 1;
+            int i0 = Mathf.Max(0, NearestK(v0) - 1), i1 = Mathf.Min(D.K - 1, NearestK(v1) + 1);
+            if (metric == 0) { foreach (int i in D.Order) for (int k = i0; k <= i1; k++) ymax = Math.Max(ymax, Cum(run.Samples[k], i)); }
+            else if (metric == 1) { foreach (int i in D.Order) for (int k = i0; k <= i1; k++) ymax = Math.Max(ymax, D.Dps[i][k]); }
+            else for (int k = i0; k <= i1; k++) ymax = Math.Max(ymax, D.DpsAll[k]);
+            ymax = Nice(ymax);
+            for (int g = 0; g <= 4; g++)
+            {
+                float yy = plot.yMax - plot.height * g / 4f;
+                Gfx.Fill(new Rect(plot.x, yy, plot.width, 1), new Color(1f, 1f, 1f, g == 0 ? 0.18f : 0.06f));
+                T(new Rect(plot.x - 62 * u, yy - 9 * u, 52 * u, 18 * u), Fmt.Short(ymax * g / 4), 12, Txt.Faint, TextAnchor.MiddleRight);
+            }
+
+            // highlighted span from a finding, a depth card or a depth tag
+            if (spanNow)
+            {
+                float xa = Mathf.Max(plot.x, xOf(spanA)), xb = Mathf.Min(plot.xMax, xOf(spanB));
+                if (xb - xa < 3) { xa -= 1.5f; xb += 1.5f; }
+                Gfx.Fill(new Rect(xa, plot.y, xb - xa, plot.height), A(Gfx.Amber, 0.12f));
+                Gfx.Fill(new Rect(xa, plot.y, 1, plot.height), Gfx.Amber);
+                Gfx.Fill(new Rect(xb - 1, plot.y, 1, plot.height), Gfx.Amber);
+            }
+
+            // milestones: clusters on the lane, names slanted above them, level ups as ticks
+            MakeClusters(D.Evs, ev => ev.Kind != "level" && ev.Kind != "stage" && ev.Kind != "threat", plot.x, plot.width, 16f * u);
+            foreach (var ev in D.Evs)
+            {
+                if (ev.Kind != "level" || ev.T < v0 || ev.T > v1) continue;
+                Gfx.Fill(new Rect(xOf(ev.T), lane.yMax - 5 * u, 1, 5 * u), A(KindColor("level"), 0.55f));
+            }
+            int hoverCl = -1;
+            for (int j = 0; j < clusters.Count; j++)
+            {
+                var cl = clusters[j];
+                var r = new Rect(cl.X - 10 * u, lane.y + 2 * u, 20 * u, 20 * u);
+                if (Hot(r)) hoverCl = j;
+            }
+            float lastX = -999;
+            for (int j = 0; j < clusters.Count; j++)
+            {
+                var cl = clusters[j];
+                if (cl.Named == null || cl.X - lastX < 21f * u) continue;
+                lastX = cl.X;
+                string text = Txt.Clip(EvLabel(cl.Named), 22) + (cl.NamedCount > 1 ? "  +" + (cl.NamedCount - 1) : "");
+                var piv = new Vector2(cl.X - 3 * u, lane.y - 4 * u);
+                var saved = GUI.matrix;
+                GUIUtility.RotateAroundPivot(-35f, piv);
+                T(new Rect(piv.x, piv.y - 16 * u, 260 * u, 16 * u), text, 12, j == hoverCl ? Color.white : Txt.Main);
+                GUI.matrix = saved;
+            }
+            Gfx.Fill(new Rect(lane.x, lane.yMax, lane.width, 1), new Color(1f, 1f, 1f, 0.07f));
+            for (int j = 0; j < clusters.Count; j++)
+            {
+                var cl = clusters[j];
+                var r = new Rect(cl.X - 10 * u, lane.y + 2 * u, 20 * u, 20 * u);
+                bool hot = j == hoverCl;
+                IconBox(r, Icons.Get(KindIcon(cl.Top.Kind)), KindColor(cl.Top.Kind), hot, KindColor(cl.Top.Kind));
+                if (cl.Evs.Count > 1)
+                {
+                    string num = cl.Evs.Count.ToString();
+                    var b = new Rect(r.xMax - 6 * u, r.y - 6 * u, Mathf.Max(12 * u, (num.Length * 6 + 6) * u), 12 * u);
+                    Gfx.Fill(b, Gfx.Amber);
+                    T(b, num, 9, Gfx.Ink, TextAnchor.MiddleCenter, Txt.Head);
+                }
+                if (hot)
+                {
+                    Gfx.Fill(new Rect(cl.X, plot.y, 1, plot.height), A(KindColor(cl.Top.Kind), 0.8f));
+                    ShowTip(ClusterTip(cl), r);
+                }
+            }
+
+            // the data
+            if (metric < 2)
+            {
+                var order = new List<int>();
+                foreach (int i in D.Order) if (!emph.Contains(i)) order.Add(i);
+                order.AddRange(emph);
+                foreach (int i in order)
+                {
+                    bool e = emph.Contains(i);
+                    int n = Series(i, i0, i1, plot, ymax, xOf);
+                    float on = 0, off = 0;
+                    if (e) Dash(D.Sib[i], out on, out off);
+                    Gfx.Lines(bufA, n, e ? D.Col[i] : GreyLine, (e ? (focus >= 0 ? 3f : 2.25f) : 1.25f) * u, on, off);
+                }
+                if (metric == 0) EndLabels(emph, i1, plot, ymax);
+            }
+            else
+            {
+                int n = 0, step = Step(i0, i1, plot.width);
+                for (int k = i0; k <= i1 && n < bufA.Length; k += step) { bufB[n] = new Vector2(xOf(D.T[k]), plot.yMax); n++; }
+                var acc = new float[n];
+                int[] stack = { 2, 0, 5, 3, 4, 1 };
+                foreach (int t in stack)
+                {
+                    int m = 0;
+                    float has = 0;
+                    for (int k = i0; k <= i1 && m < n; k += step)
+                    {
+                        acc[m] += D.TypeDps[t][k];
+                        has += D.TypeDps[t][k];
+                        bufA[m] = new Vector2(bufB[m].x, plot.yMax - plot.height * (float)(acc[m] / ymax));
+                        m++;
+                    }
+                    if (has <= 0) continue;
+                    Gfx.Band(bufA, bufB, n, A(Names.DamageColor[t], 0.85f));
+                    Gfx.Lines(bufA, n, PanelBg, 1.2f * u);
+                    for (int q = 0; q < n; q++) bufB[q] = bufA[q];
+                }
+            }
+
+            // depth tags over the plot
+            for (int j = 0; j < D.Stages.Count; j++)
+            {
+                var sg = D.Stages[j];
+                float xa = xOf(sg.T0);
+                if (xa < plot.x - 1 || xa > plot.xMax - 20 * u) continue;
+                bool wide = xOf(sg.T1) - xa > 70 * u;
+                string label = wide ? sg.Name : (sg.Depth + 1).ToString();
+                float w = Txt.Width(label, Txt.Head, Fs(11)) + 26 * u;
+                var r = new Rect(xa + 4 * u, plot.y + 6 * u, w, 18 * u);
+                bool hot = Hot(r);
+                Gfx.NotchFill(r, 5 * u, hot ? C(0x2A2110) : A(PageBg, 0.9f));
+                Gfx.NotchRim(r, 5 * u, A(Gfx.Amber, hot ? 1f : 0.45f));
+                Icons.Draw(new Rect(r.x + 6 * u, r.y + 3.5f * u, 11 * u, 11 * u), Ico.Depth, Gfx.Amber);
+                T(new Rect(r.x + 20 * u, r.y, w - 22 * u, r.height), label, 11, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
+                if (hot)
+                {
+                    hoverStage = j;
+                    spanNext = true; spanNextA = sg.T0; spanNextB = sg.T1;
+                    ShowTip(StageTip(sg), r);
+                    if (Clicked(r)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
+                }
+            }
+
+            // crosshair with every series at that moment
+            if (plot.Contains(mouse) && hoverStage < 0 && D.K > 0)
+            {
+                int k = NearestK(v0 + view * (mouse.x - plot.x) / plot.width);
+                float hx = xOf(D.T[k]);
+                Gfx.Fill(new Rect(hx, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.55f));
+                var t = new TipData { Title = Fmt.Time(D.T[k]), Sub = "Depth " + (run.Samples[k].Depth + 1) + "  ·  Threat " + run.Samples[k].Threat, Icon = Icons.Get(Ico.Clock), IconTint = Txt.Dim };
+                var rows = new List<KeyValuePair<double, int>>();
+                if (metric < 2)
+                {
+                    foreach (int i in D.Order)
+                    {
+                        double v = metric == 0 ? Cum(run.Samples[k], i) : D.Dps[i][k];
+                        if (v > 0) rows.Add(new KeyValuePair<double, int>(v, i));
+                    }
+                    rows.Sort((a, b) => b.Key.CompareTo(a.Key));
+                    for (int q = 0; q < rows.Count && q < 7; q++) t.Key(Fmt.Short(rows[q].Key), run.Sources[rows[q].Value].Name, D.Col[rows[q].Value], D.Sib[rows[q].Value] > 0);
+                    foreach (int i in emph)
+                    {
+                        double v = metric == 0 ? Cum(run.Samples[k], i) : D.Dps[i][k];
+                        var pt = new Vector2(hx, plot.yMax - plot.height * (float)(v / ymax));
+                        Gfx.Disc(pt, 5.5f * u, PanelBg);
+                        Gfx.Disc(pt, 4f * u, D.Col[i]);
+                    }
+                }
+                else
+                {
+                    for (int ty = 0; ty < 6; ty++) if (D.TypeDps[ty][k] > 0) rows.Add(new KeyValuePair<double, int>(D.TypeDps[ty][k], ty));
+                    rows.Sort((a, b) => b.Key.CompareTo(a.Key));
+                    foreach (var kv in rows) t.Key(Fmt.Short(kv.Key), Names.Damage[kv.Value], Names.DamageColor[kv.Value], false);
+                    t.Row(Fmt.Short(D.DpsAll[k]), "all sources", Icons.Get(Ico.Dps), Txt.Value);
+                }
+                if (t.Rows.Count == 0) t.Row("", "Nothing happening here", Icons.Get(Ico.Info), Txt.Dim);
+                ShowTip(t, new Rect(hx, plot.y + 30 * u, 1, 1));
+            }
+
+            // threat ribbon, drawn as runs of equal threat
+            var rib = R(CX, CY + 404, PW, 16);
+            Gfx.Fill(rib, A(Threat, 0.06f));
+            int ka = i0;
+            for (int k = i0 + 1; k <= i1 + 1; k++)
+            {
+                if (k <= i1 && run.Samples[k].Threat == run.Samples[ka].Threat) continue;
+                int lv = run.Samples[ka].Threat;
+                if (lv > 0)
+                {
+                    float xa = Mathf.Max(rib.x, xOf(ka > 0 ? D.T[ka - 1] : 0)), xb = Mathf.Min(rib.xMax, xOf(D.T[Mathf.Min(k, i1)]));
+                    float hh = rib.height * Mathf.Min(1f, lv / (float)D.MaxThreat);
+                    if (xb > xa) Gfx.Fill(new Rect(xa, rib.yMax - hh, xb - xa, hh), A(Threat, 0.75f));
+                }
+                ka = k;
+            }
+            var tl = new Rect(rib.x - 62 * u, rib.y - 2 * u, 56 * u, 20 * u);
+            Icons.Draw(new Rect(tl.x + 2 * u, tl.y + 4 * u, 12 * u, 12 * u), Ico.Threat, Threat);
+            T(new Rect(tl.x + 17 * u, tl.y, 40 * u, tl.height), "Threat", 11, C(0xFF8F66), TextAnchor.MiddleLeft, Txt.Head);
+            if (Hot(tl) || Hot(rib))
+            {
+                var t = new TipData { Title = "Threat", Sub = "Ribbon height is the threat level, 0 to " + D.MaxThreat, Icon = Icons.Get(Ico.Threat), IconTint = Threat, Accent = Threat };
+                int shown = 0;
+                foreach (var ev in D.Evs) if (ev.Kind == "threat" && shown++ < 8) t.Row(Fmt.Time(ev.T), ev.Text, Icons.Get(Ico.Threat), Threat);
+                if (shown == 0) t.Note = "Threat never rose in this run.";
+                ShowTip(t, Hot(tl) ? tl : new Rect(mouse.x, rib.y, 1, 1));
+            }
+
+            AxisTicks(R(CX, CY + 426, PW, 16), xOf, plot);
+            T(R(516, 606, 1040, 16), "Hover the graph for exact values at any moment. Hover an icon or a depth tag for what happened there. Wheel zooms, Home resets.", 11, Txt.Faint);
         }
 
-        // One damage type's share of a source, as a bar in that type's colors with the percentage on the right.
-        private static void TypeBar(ref float y, float x, float w, float lh, int type, double value, double sum, float limit)
+        private static double Nice(double v)
         {
-            if (y > limit) return;
-            var bar = new Rect(x, y + 2, w, lh - 4);
-            Gfx.Fill(bar, new Color(0f, 0f, 0f, 0.35f));
-            Gfx.Gradient(new Rect(x, y + 2, Mathf.Max(2f, w * (float)(value / sum)), lh - 4), type, 0.85f);
-            Gfx.Rim(bar, new Color(1f, 1f, 1f, 0.08f), 1f);
-            GUI.Label(new Rect(x + 6, y, w * 0.5f, lh), Names.Damage[type], Styles.Body);
-            Styles.Draw(new Rect(x + w * 0.4f, y, w * 0.6f - 6, lh), Fmt.Num(value) + "  " + Fmt.Pct(value * 100 / sum), Styles.Num, Styles.NumD);
-            y += lh;
+            if (v <= 0) return 1;
+            double p = Math.Pow(10, Math.Floor(Math.Log10(v))), m = v / p;
+            double[] steps = { 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 };
+            foreach (var s in steps) if (m <= s) return s * p;
+            return 10 * p;
         }
 
-        private static void StatusBar(ref float y, float x, float w, float lh, int status, double value, double[] all, float limit)
+        private static int Step(int i0, int i1, float width) => Mathf.Max(1, Mathf.CeilToInt((i1 - i0 + 1) / Mathf.Max(8f, width / 2f)));
+
+        // Points of one source's series in the current view, into bufA.
+        private static int Series(int i, int i0, int i1, Rect plot, double ymax, Func<float, float> xOf)
         {
-            if (y > limit) return;
-            double max = 1;
-            for (int k = 1; k < Names.StatusEnd; k++) max = Math.Max(max, all[k]);
-            var bar = new Rect(x, y + 2, w, lh - 4);
-            Gfx.Fill(bar, new Color(0f, 0f, 0f, 0.35f));
-            int type = Names.StatusType[status];
-            var fill = new Rect(x, y + 2, Mathf.Max(2f, w * (float)(value / max)), lh - 4);
-            if (type >= 0) Gfx.Gradient(fill, type, 0.85f); else Gfx.Fill(fill, new Color(0.5f, 0.5f, 0.5f, 0.6f));
-            Gfx.Rim(bar, new Color(1f, 1f, 1f, 0.08f), 1f);
-            GUI.Label(new Rect(x + 6, y, w * 0.5f, lh), Names.Status[status], Styles.Body);
-            Styles.Draw(new Rect(x + w * 0.4f, y, w * 0.6f - 6, lh), Fmt.Num(value), Styles.Num, Styles.NumD);
-            y += lh;
+            int step = Step(i0, i1, plot.width), n = 0;
+            var smp = D.Run.Samples;
+            for (int k = i0; k <= i1 && n < bufA.Length - 1; k += step)
+            {
+                double v = metric == 0 ? Cum(smp[k], i) : D.Dps[i][k];
+                bufA[n++] = new Vector2(Mathf.Clamp(xOf(D.T[k]), plot.x, plot.xMax), plot.yMax - plot.height * (float)(v / ymax));
+            }
+            if (n > 0 && (i1 - i0) % step != 0)
+            {
+                double v = metric == 0 ? Cum(smp[i1], i) : D.Dps[i][i1];
+                bufA[n++] = new Vector2(Mathf.Clamp(xOf(D.T[i1]), plot.x, plot.xMax), plot.yMax - plot.height * (float)(v / ymax));
+            }
+            return n;
+        }
+
+        // Names at the right end of the colored lines, kept 17 units apart and joined to their line by a short leader.
+        private static void EndLabels(List<int> emph, int i1, Rect plot, double ymax)
+        {
+            var run = D.Run;
+            var ends = new List<KeyValuePair<float, int>>();
+            foreach (int i in emph) ends.Add(new KeyValuePair<float, int>(plot.yMax - plot.height * (float)(Cum(run.Samples[i1], i) / ymax), i));
+            ends.Sort((a, b) => a.Key.CompareTo(b.Key));
+            float gap = 17f * u;
+            var pos = new float[ends.Count];
+            for (int j = 0; j < ends.Count; j++) { pos[j] = Mathf.Max(ends[j].Key, plot.y + 8 * u); if (j > 0) pos[j] = Mathf.Max(pos[j], pos[j - 1] + gap); }
+            for (int j = ends.Count - 1; j >= 0; j--) pos[j] = Mathf.Min(pos[j], plot.yMax - 8 * u - (ends.Count - 1 - j) * gap);
+            for (int j = 0; j < ends.Count; j++)
+            {
+                int i = ends[j].Value;
+                var s = run.Sources[i];
+                bufB[0] = new Vector2(plot.xMax + 1, ends[j].Key);
+                bufB[1] = new Vector2(plot.xMax + 9 * u, pos[j]);
+                bufB[2] = new Vector2(plot.xMax + 15 * u, pos[j]);
+                Gfx.Lines(bufB, 3, C(0x5C6E74), 1f);
+                float x = plot.xMax + 18 * u;
+                Icons.Draw(new Rect(x, pos[j] - 6 * u, 12 * u, 12 * u), Hud.ChipIcon(s), D.Col[i], false);
+                string nm = Txt.Clip(s.Name, 16);
+                float nw = Txt.Width(nm, Txt.Body, Fs(12));
+                T(new Rect(x + 16 * u, pos[j] - 8 * u, nw + 4, 16 * u), nm, 12, Txt.Main);
+                T(new Rect(x + 20 * u + nw, pos[j] - 8 * u, 80 * u, 16 * u), Fmt.Short(Cum(run.Samples[i1], i)), 12, Txt.Value, TextAnchor.MiddleLeft, Txt.Head);
+            }
+        }
+
+        private static void AxisTicks(Rect axis, Func<float, float> xOf, Rect plot)
+        {
+            float view = v1 - v0;
+            float[] steps = { 15, 30, 60, 120, 300, 600, 900, 1800 };
+            float step = steps[steps.Length - 1];
+            foreach (var s in steps) if (view / s <= 6) { step = s; break; }
+            for (float t = Mathf.Ceil(v0 / step) * step; t <= v1; t += step)
+            {
+                float x = xOf(t);
+                T(new Rect(x - 30 * u, axis.y, 60 * u, axis.height), Fmt.Time(t), 12, Txt.Faint, TextAnchor.MiddleCenter);
+            }
+        }
+
+        private static void Zoom(Rect plot)
+        {
+            float t = Mathf.Lerp(v0, v1, (mouse.x - plot.x) / plot.width), a = (t - v0) / Mathf.Max(0.01f, v1 - v0);
+            float span = Mathf.Clamp((v1 - v0) * (wh > 0 ? 1.25f : 0.8f), Mathf.Min(20f, D.Dur), D.Dur);
+            v0 = Mathf.Clamp(t - span * a, 0, D.Dur - span);
+            v1 = v0 + span;
+            wh = 0;
+        }
+
+        // ---- depth cards --------------------------------------------------------------------------------------
+
+        private static void Depths()
+        {
+            var c = Panel(R(496, 642, 1080, 244), "Depths", "Damage mix, threat and what you picked up, per depth. Click one to zoom to it.");
+            int n = D.Stages.Count;
+            if (n == 0) return;
+            float gap = 8f, cw = (1080f - 22f - gap * (n - 1)) / n;
+            for (int j = 0; j < n; j++)
+            {
+                var sg = D.Stages[j];
+                var r = R(507 + j * (cw + gap), 682, cw, 194);
+                bool hot = Hot(r);
+                Gfx.Fill(r, hot ? C(0x15222A) : RowBg);
+                Gfx.Rim(r, hot ? A(Gfx.Amber, 0.7f) : new Color(1f, 1f, 1f, 0.05f), 1f);
+                float x = r.x + 10 * u, w = r.width - 20 * u, y = r.y + 10 * u;
+                Icons.Draw(new Rect(x, y + 2 * u, 13 * u, 13 * u), Ico.Depth, Gfx.Amber);
+                T(new Rect(x + 18 * u, y, w * 0.5f, 18 * u), sg.Name, 13, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
+                if (cw > 150) T(new Rect(x + w * 0.4f, y, w * 0.6f, 18 * u), sg.Time, 11, Txt.Faint, TextAnchor.MiddleRight);
+                y += 24 * u;
+                float dw = Txt.Width(sg.DpsText, Txt.Head, Fs(26));
+                T(new Rect(x, y, dw + 4, 32 * u), sg.DpsText, 26, Color.white, TextAnchor.MiddleLeft, Txt.Head);
+                T(new Rect(x + dw + 6 * u, y + 6 * u, 40 * u, 24 * u), "DPS", 12, Txt.Dim);
+                if (cw > 170) T(new Rect(x + w * 0.45f, y + 6 * u, w * 0.55f, 24 * u), sg.Share, 12, Txt.Value, TextAnchor.MiddleRight);
+                y += 38 * u;
+                // damage type mix, a thin bar with gaps
+                double sum = 0;
+                for (int t = 0; t < 6; t++) sum += sg.Type[t];
+                if (sum > 0)
+                {
+                    float bx = x;
+                    int[] order = { 2, 0, 5, 3, 4, 1 };
+                    foreach (int t in order)
+                    {
+                        float sw = (float)(w * sg.Type[t] / sum);
+                        if (sw < 2) continue;
+                        Gfx.Fill(new Rect(bx, y, sw - 2, 8 * u), Names.DamageColor[t]);
+                        bx += sw;
+                    }
+                }
+                y += 18 * u;
+                // threat pips
+                Icons.Draw(new Rect(x, y - 1 * u, 11 * u, 11 * u), Ico.Threat, Threat);
+                float pw = Mathf.Min(6f * u, (w - 16 * u) / D.MaxThreat - 2 * u);
+                for (int q = 0; q < D.MaxThreat; q++) Gfx.Fill(new Rect(x + 15 * u + q * (pw + 2 * u), y, pw, 9 * u), q < sg.Threat ? Threat : new Color(1f, 1f, 1f, 0.09f));
+                y += 20 * u;
+                // what was picked up here
+                float lxx = x;
+                int lootHot = -1;
+                for (int q = 0; q < sg.Loot.Count; q++)
+                {
+                    var ev = sg.Loot[q];
+                    var lr = new Rect(lxx, y, 24 * u, 24 * u);
+                    if (lr.xMax > r.xMax - 6 * u) { lxx = x; y += 28 * u; lr = new Rect(lxx, y, 24 * u, 24 * u); }
+                    if (lr.yMax > r.yMax - 4 * u) break;
+                    bool lh = Hot(lr);
+                    IconBox(lr, Icons.Get(KindIcon(ev.Kind)), KindColor(ev.Kind), lh, KindColor(ev.Kind));
+                    if (lh) lootHot = q;
+                    lxx += 28 * u;
+                }
+                if (lootHot >= 0)
+                {
+                    var ev = sg.Loot[lootHot];
+                    var t = new TipData { Title = EvLabel(ev), Sub = KindName(ev.Kind) + " at " + Fmt.Time(ev.T), Icon = Icons.Get(KindIcon(ev.Kind)), IconTint = KindColor(ev.Kind), Accent = KindColor(ev.Kind) };
+                    if (ev.Kind == "overclock") t.Row(EvDetail(ev), "overclock", Icons.Get(Ico.Overclock), KindColor("overclock"));
+                    ShowTip(t, r);
+                }
+                else if (hot) ShowTip(StageTip(sg), r);
+                if (hot)
+                {
+                    spanNext = true; spanNextA = sg.T0; spanNextB = sg.T1;
+                    if (Clicked(r)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
+                }
+            }
+        }
+
+        // ---- Lanes ----------------------------------------------------------------------------------------------
+
+        private const float LX = 348f, LW = 1100f, VX = 1460f;
+
+        private static void Lanes()
+        {
+            var run = D.Run;
+            Panel(R(24, 66, 1552, 820), "Timeline: One Lane per Source", null);
+            if (D.K < 2) { T(R(44, 110, 1000, 30), "This run has no timeline samples to draw.", 15, Txt.Dim); return; }
+            T(R(1170, 70, 40, 24), "Show", 11, Gfx.Ink, TextAnchor.MiddleRight, Txt.Head);
+            if (HeaderTab(R(1214, 70, 48, 24), "DPS", laneMetric == 0)) laneMetric = 0;
+            if (HeaderTab(R(1266, 70, 56, 24), "Share", laneMetric == 1)) laneMetric = 1;
+            T(R(1330, 70, 46, 24), "Scale", 11, Gfx.Ink, TextAnchor.MiddleRight, Txt.Head);
+            if (HeaderTab(R(1380, 70, 66, 24), "Shared", laneScale == 0)) laneScale = 0;
+            if (HeaderTab(R(1450, 70, 56, 24), "Own", laneScale == 1)) laneScale = 1;
+
+            float view = Mathf.Max(0.01f, v1 - v0);
+            var lanes = R(LX, 110, LW, 714);
+            Func<float, float> xOf = t => lanes.x + lanes.width * (t - v0) / view;
+            int i0 = Mathf.Max(0, NearestK(v0) - 1), i1 = Mathf.Min(D.K - 1, NearestK(v1) + 1);
+            var hoverArea = R(LX, 164, LW, 660);
+            if (wh != 0 && hoverArea.Contains(mouse)) Zoom(lanes);
+            int hk = hoverArea.Contains(mouse) && D.K > 0 ? NearestK(v0 + view * (mouse.x - lanes.x) / lanes.width) : -1;
+
+            // depth header and the bands through every lane
+            T(R(36, 110, 300, 22), laneScale == 0 ? (laneMetric == 1 ? "Each lane: share of all DPS, 0 to 100%" : "Every lane on one scale") : "Each lane scaled to its own peak", 12, Txt.Faint);
+            for (int j = 0; j < D.Stages.Count; j++)
+            {
+                var sg = D.Stages[j];
+                float xa = Mathf.Max(lanes.x, xOf(sg.T0)), xb = Mathf.Min(lanes.xMax, xOf(sg.T1));
+                if (xb <= xa) continue;
+                if (j % 2 == 1) Gfx.Fill(new Rect(xa, oy + 134 * u, xb - xa, 690 * u), new Color(1f, 1f, 1f, 0.022f));
+                if (j > 0 && xOf(sg.T0) >= lanes.x) Gfx.Fill(new Rect(xOf(sg.T0), oy + 134 * u, 1, 690 * u), A(Gfx.Amber, 0.22f));
+                var hr = new Rect(xa, oy + 110 * u, xb - xa - 2, 22 * u);
+                bool hot = Hot(hr);
+                Gfx.Fill(hr, hot ? C(0x2A2110) : (j % 2 == 1 ? C(0x132024) : RowBg));
+                Gfx.Fill(new Rect(hr.x, hr.y, hr.width, 2 * u), A(Gfx.Amber, hot ? 1f : 0.45f));
+                string label = hr.width > 140 * u ? sg.Name + "  ·  " + sg.DpsText + " DPS" : hr.width > 60 * u ? sg.Name : (sg.Depth + 1).ToString();
+                if (hr.width > 24 * u)
+                {
+                    Icons.Draw(new Rect(hr.x + 6 * u, hr.y + 6 * u, 11 * u, 11 * u), Ico.Depth, Gfx.Amber);
+                    T(new Rect(hr.x + 21 * u, hr.y + 1 * u, hr.width - 22 * u, hr.height), label, 11, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
+                }
+                if (hot)
+                {
+                    spanNext = true; spanNextA = sg.T0; spanNextB = sg.T1;
+                    ShowTip(StageTip(sg), hr);
+                    if (Clicked(hr)) { v0 = sg.T0; v1 = Mathf.Max(sg.T1, sg.T0 + 10f); }
+                }
+            }
+            if (spanNow)
+            {
+                float xa = Mathf.Max(lanes.x, xOf(spanA)), xb = Mathf.Min(lanes.xMax, xOf(spanB));
+                Gfx.Fill(new Rect(xa, oy + 134 * u, Mathf.Max(3, xb - xa), 690 * u), A(Gfx.Amber, 0.09f));
+            }
+            T(R(VX, 110, 104, 22), hk >= 0 ? "At " + Fmt.Time(D.T[hk]) : "Share", 12, Gfx.Amber, TextAnchor.MiddleRight, Txt.Head);
+            AxisTicks(R(LX, 140, LW, 16), xOf, lanes);
+
+            // event lanes
+            EventLane(R(36, 164, 300, 26), R(LX, 164, LW, 26), "Objectives and bosses", Ico.Boss, KindColor("boss"), ev => ev.Kind == "boss" || ev.Kind == "objective" || ev.Kind == "secondary" || ev.Kind == "pod", 15f, xOf);
+            EventLane(R(36, 190, 300, 26), R(LX, 190, LW, 26), "Loadout", Ico.Weapon, KindColor("weapon"), ev => ev.Kind == "weapon" || ev.Kind == "artifact" || ev.Kind == "overclock" || ev.Kind == "damagetype", 15f, xOf);
+            EventLane(R(36, 216, 300, 22), R(LX, 216, LW, 22), "Level ups", Ico.Level, KindColor("level"), ev => ev.Kind == "level", 9f, xOf);
+
+            // threat
+            Icons.Draw(R(36, 248, 14, 14), Ico.Threat, Threat);
+            T(R(56, 242, 280, 26), "Threat", 13, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+            var tr = R(LX, 243, LW, 24);
+            int ka = i0;
+            for (int k = i0 + 1; k <= i1 + 1; k++)
+            {
+                if (k <= i1 && run.Samples[k].Threat == run.Samples[ka].Threat) continue;
+                int lv = run.Samples[ka].Threat;
+                if (lv > 0)
+                {
+                    float xa = Mathf.Max(tr.x, xOf(ka > 0 ? D.T[ka - 1] : 0)), xb = Mathf.Min(tr.xMax, xOf(D.T[Mathf.Min(k, i1)]));
+                    float hh = tr.height * Mathf.Min(1f, lv / (float)D.MaxThreat);
+                    if (xb > xa) Gfx.Fill(new Rect(xa, tr.yMax - hh, xb - xa, hh), A(Threat, 0.7f));
+                }
+                ka = k;
+            }
+            T(R(VX, 242, 104, 26), hk >= 0 ? "Threat " + run.Samples[hk].Threat : "Max " + run.MaxThreat, 13, Txt.Value, TextAnchor.MiddleRight);
+
+            // source lanes
+            int visible = 10;
+            var labels = R(36, 272, 300, visible * 48);
+            if (labels.Contains(mouse) && wh != 0) { laneTop = Mathf.Clamp(laneTop + (wh > 0 ? 1 : -1), 0, Mathf.Max(0, D.Order.Length - visible)); wh = 0; }
+            laneTop = Mathf.Clamp(laneTop, 0, Mathf.Max(0, D.Order.Length - visible));
+            double shared = 1;
+            if (laneMetric == 1) shared = 100;
+            else foreach (int i in D.Order) for (int k = i0; k <= i1; k++) shared = Math.Max(shared, D.Dps[i][k]);
+            shared = laneMetric == 1 ? 100 : Nice(shared);
+            int focus = Focus;
+            for (int j = laneTop; j < D.Order.Length && j < laneTop + visible; j++)
+            {
+                int i = D.Order[j];
+                var s = run.Sources[i];
+                float y = 272 + (j - laneTop) * 48;
+                var lr = R(36, y + 2, 300, 44);
+                bool hot = Hot(lr), on = focus == i, dim = focus >= 0 && !on;
+                Gfx.Fill(lr, on ? RowHot : (j % 2 == 1 ? C(0x0E191C) : PanelBg));
+                if (on) Gfx.Fill(new Rect(lr.x, lr.y, 3 * u, lr.height), Gfx.Amber);
+                if (pinned == i) Gfx.Rim(lr, Gfx.Amber, 1f);
+                Chip(new Rect(lr.x + 8 * u, lr.y + 10 * u, 24 * u, 24 * u), s, D.Col[i]);
+                T(new Rect(lr.x + 42 * u, lr.y + 3 * u, 190 * u, 20 * u), s.Name, 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+                T(new Rect(lr.x + 42 * u, lr.y + 23 * u, 210 * u, 16 * u), D.SubText[i], 11, Txt.Faint);
+                T(new Rect(lr.xMax - 74 * u, lr.y, 66 * u, lr.height), D.TotalText[i], 14, Txt.Value, TextAnchor.MiddleRight);
+                if (hot)
+                {
+                    focusNext = i;
+                    ShowTip(SourceTip(i), lr);
+                    if (Clicked(lr)) pinned = pinned == i ? -1 : i;
+                }
+
+                // the lane
+                var lane = R(LX, y, LW, 48);
+                double ymax = shared;
+                int pk = i0;
+                for (int k = i0; k <= i1; k++) if (LaneValue(i, k) > LaneValue(i, pk)) pk = k;
+                if (laneScale == 1) ymax = Nice(Math.Max(1e-6, LaneValue(i, pk)));
+                float H = 40 * u, baseY = lane.y + 44 * u;
+                int step = Step(i0, i1, lane.width), n = 0;
+                for (int k = i0; k <= i1 && n < bufA.Length - 1; k += step) bufA[n++] = new Vector2(Mathf.Clamp(xOf(D.T[k]), lane.x, lane.xMax), baseY - H * (float)(LaneValue(i, k) / ymax));
+                var col = D.Col[i];
+                float al = dim ? 0.3f : 1f;
+                Gfx.Fill(new Rect(lane.x, baseY, lane.width, 1), new Color(1f, 1f, 1f, 0.08f));
+                Gfx.Area(bufA, n, baseY, A(col, (on ? 0.22f : 0.12f) * al));
+                Gfx.Lines(bufA, n, A(col, al), (on ? 2.5f : 2f) * u);
+                float px = xOf(D.T[pk]), py = baseY - H * (float)(LaneValue(i, pk) / ymax);
+                if (LaneValue(i, pk) > 0 && px >= lane.x && px <= lane.xMax)
+                {
+                    Gfx.Disc(new Vector2(px, py), 5f * u, A(PanelBg, al));
+                    Gfx.Disc(new Vector2(px, py), 3.5f * u, A(col, al));
+                    if (hk < 0 && !dim)
+                    {
+                        string pl = "peak " + LaneText(LaneValue(i, pk));
+                        T(new Rect(Mathf.Min(px + 8 * u, lane.xMax - 70 * u), Mathf.Max(lane.y, py - 18 * u), 80 * u, 14 * u), pl, 11, Txt.Dim);
+                    }
+                }
+                if (hk >= 0)
+                {
+                    float hy = baseY - H * (float)(LaneValue(i, hk) / ymax);
+                    Gfx.Disc(new Vector2(xOf(D.T[hk]), hy), 4.5f * u, PanelBg);
+                    Gfx.Disc(new Vector2(xOf(D.T[hk]), hy), 3.2f * u, col);
+                }
+                string val = hk >= 0 ? LaneText(LaneValue(i, hk)) : Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0);
+                T(R(VX, y, 104, 48), val, 14, hk >= 0 ? Color.white : Txt.Value, TextAnchor.MiddleRight, hk >= 0 ? Txt.Head : Txt.Body);
+            }
+            if (D.Order.Length > visible) T(R(36, 753, 300, 13), (laneTop + 1) + " to " + Mathf.Min(D.Order.Length, laneTop + visible) + " of " + D.Order.Length + ", wheel over names scrolls", 11, Txt.Faint);
+
+            // all sources, stacked by damage type
+            T(R(36, 770, 300, 20), "All sources, by type", 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+            float kx = ox + 36 * u;
+            for (int t = 0; t < 6; t++)
+            {
+                double has = 0;
+                for (int k = 0; k < D.K; k++) has += D.TypeDps[t][k];
+                if (has <= 0) continue;
+                Gfx.Fill(new Rect(kx, oy + 800 * u, 8 * u, 8 * u), Names.DamageColor[t]);
+                float w = Txt.Width(Names.Damage[t], Txt.Body, Fs(11));
+                T(new Rect(kx + 11 * u, oy + 794 * u, w + 4, 20 * u), Names.Damage[t], 11, Txt.Dim);
+                kx += w + 22 * u;
+            }
+            var tot = R(LX, 760, LW, 64);
+            double tmax = 1;
+            for (int k = i0; k <= i1; k++) tmax = Math.Max(tmax, D.DpsAll[k]);
+            tmax = Nice(tmax);
+            {
+                int step = Step(i0, i1, tot.width), n = 0;
+                for (int k = i0; k <= i1 && n < bufA.Length; k += step) { bufB[n] = new Vector2(Mathf.Clamp(xOf(D.T[k]), tot.x, tot.xMax), tot.yMax - 2 * u); n++; }
+                var acc = new float[n];
+                int[] stack = { 2, 0, 5, 3, 4, 1 };
+                foreach (int t in stack)
+                {
+                    int m = 0;
+                    float has = 0;
+                    for (int k = i0; k <= i1 && m < n; k += step)
+                    {
+                        acc[m] += D.TypeDps[t][k];
+                        has += D.TypeDps[t][k];
+                        bufA[m] = new Vector2(bufB[m].x, tot.yMax - 2 * u - (tot.height - 6 * u) * (float)(acc[m] / tmax));
+                        m++;
+                    }
+                    if (has <= 0) continue;
+                    Gfx.Band(bufA, bufB, n, A(Names.DamageColor[t], 0.85f));
+                    Gfx.Lines(bufA, n, PanelBg, 1.2f * u);
+                    for (int q = 0; q < n; q++) bufB[q] = bufA[q];
+                }
+            }
+            T(R(VX, 760, 104, 40), hk >= 0 ? Fmt.Short(D.DpsAll[hk]) : Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0), 14, hk >= 0 ? Color.white : Txt.Value, TextAnchor.MiddleRight, Txt.Head);
+            T(R(VX, 794, 104, 20), hk >= 0 ? "DPS now" : "average DPS", 11, Txt.Faint, TextAnchor.MiddleRight);
+
+            // crosshair through every lane
+            if (hk >= 0)
+            {
+                float hx = xOf(D.T[hk]);
+                Gfx.Fill(new Rect(hx, oy + 134 * u, 1, 690 * u), new Color(1f, 1f, 1f, 0.55f));
+                var b = new Rect(hx - 60 * u, oy + 826 * u, 120 * u, 20 * u);
+                Gfx.Fill(b, Gfx.Amber);
+                T(b, Fmt.Time(D.T[hk]) + "  ·  Depth " + (run.Samples[hk].Depth + 1), 11, Gfx.Ink, TextAnchor.MiddleCenter, Txt.Head);
+            }
+            else AxisTicks(R(LX, 828, LW, 16), xOf, lanes);
+            T(R(44, 856, 1500, 16), "Every lane shares one clock, so a spike can be traced straight up to the event that caused it. Wheel over the lanes zooms, Home resets.", 11, Txt.Faint);
+        }
+
+        private static double LaneValue(int i, int k)
+        {
+            if (laneMetric == 0) return D.Dps[i][k];
+            return D.DpsAll[k] > 0 ? D.Dps[i][k] / D.DpsAll[k] * 100.0 : 0;
+        }
+
+        private static string LaneText(double v) => laneMetric == 1 ? Mathf.RoundToInt((float)v) + "%" : Fmt.Short(v);
+
+        private static void EventLane(Rect label, Rect track, string name, Ico icon, Color tint, Func<Ev, bool> keep, float gap, Func<float, float> xOf)
+        {
+            Icons.Draw(new Rect(label.x, label.y + (label.height - 14 * u) / 2, 14 * u, 14 * u), icon, tint);
+            T(new Rect(label.x + 20 * u, label.y, label.width - 20 * u, label.height), name, 13, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+            Gfx.Fill(new Rect(track.x, track.yMax - 1, track.width, 1), new Color(1f, 1f, 1f, 0.05f));
+            int total = 0;
+            foreach (var ev in D.Evs) if (keep(ev)) total++;
+            MakeClusters(D.Evs, keep, track.x, track.width, gap * u);
+            bool small = track.height < 24 * u;
+            float s = small ? 16 * u : 20 * u;
+            for (int j = 0; j < clusters.Count; j++)
+            {
+                var cl = clusters[j];
+                var r = new Rect(cl.X - s / 2, track.y + (track.height - s) / 2, s, s);
+                bool hot = Hot(r);
+                var ic = KindColor(cl.Top.Kind);
+                if (cl.Top.Kind == "level")
+                {
+                    // level ups take the color of the weapon that leveled
+                    string t = cl.Top.Text ?? "";
+                    int k = t.LastIndexOf(" level ");
+                    string wn = k > 0 ? t.Substring(0, k) : t;
+                    for (int q = 0; q < D.N; q++) if (D.Run.Sources[q].Name == wn) { ic = D.Col[q]; break; }
+                    if (hot) Gfx.Fill(r, C(0x22343A));
+                    float is_ = s * 0.8f;
+                    Icons.Draw(new Rect(r.x + (s - is_) / 2, r.y + (s - is_) / 2, is_, is_), Ico.Level, ic);
+                }
+                else IconBox(r, Icons.Get(KindIcon(cl.Top.Kind)), ic, hot, ic);
+                if (cl.Evs.Count > 1)
+                {
+                    string num = cl.Evs.Count.ToString();
+                    var b = new Rect(r.xMax - 6 * u, r.y - 5 * u, Mathf.Max(11 * u, (num.Length * 6 + 5) * u), 11 * u);
+                    Gfx.Fill(b, Gfx.Amber);
+                    T(b, num, 8, Gfx.Ink, TextAnchor.MiddleCenter, Txt.Head);
+                }
+                if (hot) ShowTip(ClusterTip(cl), r);
+            }
+            T(new Rect(ox + VX * u, track.y, 104 * u, track.height), total + (name == "Loadout" ? " picks" : name == "Level ups" ? " levels" : " events"), 12, Txt.Faint, TextAnchor.MiddleRight);
         }
     }
 }

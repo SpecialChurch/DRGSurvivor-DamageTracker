@@ -25,6 +25,7 @@ namespace DamageTracker
 
         public static ConfigEntry<int> BodySize, NumberSize, HeaderSize, EffectThickness;
         public static ConfigEntry<string> TextEffect, BodyColor, NumberColor, HeaderColor;
+        public static ConfigEntry<bool> UseGameFonts;
 
         public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
@@ -59,7 +60,7 @@ namespace DamageTracker
             ShowDps = Add(c, Columns, "ShowDps", true, "Show DPS per source.");
             ShowPercent = Add(c, Columns, "ShowPercent", true, "Show share of total damage per source.");
             ShowCrit = Add(c, Columns, "ShowCrit", true, "Show crit and super crit rate per source where known.");
-            ShowSummary = Add(c, Columns, "ShowSummary", true, "Show the crit and super crit rate line under the header.");
+            ShowSummary = Add(c, Columns, "ShowSummary", true, "Show the crit, super crit, threat and depth chips under the header.");
 
             BodySize = Add(c, Text, "BodySize", 16, "Size of names.", new AcceptableValueRange<int>(8, 40));
             NumberSize = Add(c, Text, "NumberSize", 16, "Size of numbers and subheadings.", new AcceptableValueRange<int>(8, 40));
@@ -69,6 +70,7 @@ namespace DamageTracker
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Hex color of names.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Hex color of numbers.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Hex color of headers.");
+            UseGameFonts = Add(c, Text, "UseGameFonts", true, "Draw text with the game's own fonts (Rift Soft Bold and Acumin Pro Condensed) once the game has loaded them. Off uses the Unity default font.");
 
             ShowStatus = Add(c, Status, "ShowStatus", true, "Show the status effect application panel under the damage panel.");
             ShowStatusRate = Add(c, Status, "ShowRate", true, "Show applications per second (APS) per weapon.");
@@ -80,7 +82,7 @@ namespace DamageTracker
             AutoOpenReview = Add(c, History, "AutoOpenReview", true, "Open the run review automatically on the end screen. The review key still opens it when this is off.");
             KeepRuns = Add(c, History, "KeepRuns", 50, "Number of saved runs to keep.", new AcceptableValueRange<int>(5, 200));
             SampleSeconds = Add(c, History, "SampleSeconds", 2, "Seconds between timeline samples in saved runs.", new AcceptableValueRange<int>(1, 10));
-            ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show icons next to source names in the run review.");
+            ShowReviewIcons = Add(c, History, "ShowIcons", true, "Show damage type icons on the source chips in the run review.");
             HideEmptySources = Add(c, History, "HideEmptySources", true, "Leave sources that did no damage and applied no status out of the run review, such as the second half of a weapon the game tracks in two parts.");
             SmoothLines = Add(c, History, "SmoothLines", true, "Draw the review graph lines with the GPU line batch. Turn off if the lines look broken.");
         }
