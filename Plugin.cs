@@ -52,9 +52,7 @@ namespace DamageTracker
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
             GameFonts.Tick();
-            t = Perf.T();
             Icons.Pump();
-            Perf.Add(Sec.IconPump, t);
         }
 
         // A drawing error is logged a few times, the GUI state is put back, and that part sits out for two seconds.

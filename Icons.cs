@@ -96,7 +96,6 @@ namespace DamageTracker
         }
 
         public static Texture2D DecoTex(Deco d) => Decos[(int)d];
-        public static bool IsGame(Ico i) => Game[(int)i] != null;
 
         // A weapon or artifact icon from its own data. Called when a source first appears; the copy happens in Pump.
         public static void Remember(string name, Sprite sprite)

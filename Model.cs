@@ -163,9 +163,6 @@ namespace DamageTracker
             return v.ToString("0.00e+0", Inv);
         }
 
-        // The exact number with commas, for detail views.
-        public static string Full(double v) => v.ToString("N0", Inv);
-
         // Short form for axes and tight spots: 950, 1.2K, 24K, 3.4M, 18M.
         public static string Short(double v)
         {
