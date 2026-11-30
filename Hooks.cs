@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Assets.Scripts;
 using Assets.Scripts.SkillSystem;
 using HarmonyLib;
@@ -26,6 +27,7 @@ namespace DamageTracker
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
             }
+            if (Settings.DebugLog.Value) NativeCode.Report(harmony);
         }
 
         // The ground zone tick hook is only needed once an artifact has made a zone, so it is not applied before
@@ -85,32 +87,94 @@ namespace DamageTracker
 
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
 
-        // Every declared method of a type whose name contains one of the parts, and the same in its nested types. Used for map
-        // features and exploders, so compiler made code is covered along with the method that sets it up: callbacks (the
-        // supply pod's landing), and coroutines, whose body runs later in a nested class's MoveNext (an exploder's delayed
-        // blast). A coroutine's class carries the method's name, so all of its methods count.
+        // Hook targets for a map feature or exploder: the type's own methods whose names contain one of the parts, and the
+        // body of a coroutine named after one. A coroutine runs later in its own class's MoveNext, which is where an
+        // exploder's blast reaches other enemies (IEDelayedFriendlyFire), so the method that only builds it is skipped.
+        //
+        // Small compiled functions are left alone. The game's build merges functions that compile to the same bytes (a
+        // method that only sets a field is the same few instructions as hundreds of others), so a hook on one runs for
+        // all of them. 0.5.5 hooked the exploder's Explode(), a few instructions living a megabyte away from the rest of
+        // its class's code, and the game sat on a black screen. Every target now has to pass NativeCode.Hookable, and the
+        // compiler's closure classes (lambdas, which are often that small) are not searched. Property accessors are
+        // skipped too (they are fields, not code).
         private static IEnumerable<MethodBase> Containing(Type type, params string[] parts)
         {
+            var hooked = new List<string>();
             foreach (var m in AccessTools.GetDeclaredMethods(type))
-                foreach (var p in parts)
-                    if (m.Name.Contains(p)) { yield return m; break; }
+            {
+                if (!Matches(m.Name, parts) || m.IsSpecialName || m.IsAbstract || m.ContainsGenericParameters) continue;
+                if (m.ReturnType.Name == "IEnumerator") continue;
+                if (!NativeCode.Hookable(m, type.Name)) continue;
+                hooked.Add(m.Name);
+                yield return m;
+            }
             foreach (var n in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
             {
-                if (n.ContainsGenericParameters) continue;
-                bool named = false;
-                foreach (var p in parts) if (n.Name.Contains(p)) { named = true; break; }
-                foreach (var m in AccessTools.GetDeclaredMethods(n))
-                {
-                    if (m.IsConstructor || m.IsAbstract || m.ContainsGenericParameters) continue;
-                    if (named ? m.Name == "MoveNext" : Matches(m.Name, parts)) yield return m;
-                }
+                if (n.ContainsGenericParameters || !n.Name.Contains("_d__") || !Matches(n.Name, parts)) continue;
+                var mn = AccessTools.DeclaredMethod(n, "MoveNext");
+                if (mn == null || !NativeCode.Hookable(mn, type.Name + "." + n.Name)) continue;
+                hooked.Add(n.Name + ".MoveNext");
+                yield return mn;
             }
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Map feature hooks on " + type.Name + ": " + (hooked.Count > 0 ? string.Join(", ", hooked) : "none"));
         }
 
         private static bool Matches(string name, string[] parts)
         {
             foreach (var p in parts) if (name.Contains(p)) return true;
             return false;
+        }
+
+        // Checks a game method's compiled code before it is hooked by name search. A leaf function (no stack frame, so it
+        // calls nothing) has no unwind entry in the game's DLL and counts as 0 bytes. Anything under MinBytes is the kind
+        // of code the build shares between unrelated methods.
+        private static class NativeCode
+        {
+            private const int MinBytes = 64;
+
+            [DllImport("kernel32.dll")]
+            private static extern IntPtr RtlLookupFunctionEntry(ulong pc, out ulong imageBase, IntPtr history);
+
+            // Debug log: every hooked method whose code is small enough to be shared, explicit hooks included. They have
+            // run fine so far, but a hook there also runs wherever else the game uses the same code.
+            public static void Report(Harmony h)
+            {
+                var small = new List<string>();
+                foreach (var m in h.GetPatchedMethods())
+                {
+                    int size = Size(m, out _);
+                    if (size >= 0 && size < MinBytes) small.Add(m.DeclaringType?.Name + "." + m.Name + " (" + (size == 0 ? "a few instructions" : size + " bytes") + ")");
+                }
+                Plugin.L.LogInfo("Hooked methods with code small enough to be shared: " + (small.Count > 0 ? string.Join(", ", small) : "none"));
+            }
+
+            public static bool Hookable(MethodBase m, string owner)
+            {
+                int size = Size(m, out string why);
+                if (size >= MinBytes) return true;
+                // Could not measure: a method the game's own code names is fine, a compiler made one is not risked.
+                if (size < 0 && !m.Name.Contains("b__")) return true;
+                Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + (size < 0 ? why : size == 0 ? "its code is a few instructions" : "its code is " + size + " bytes") + ", which the game can share with other methods");
+                return false;
+            }
+
+            private static int Size(MethodBase m, out string why)
+            {
+                why = null;
+                try
+                {
+                    var f = Il2CppInterop.Common.Il2CppInteropUtils.GetIl2CppMethodInfoPointerFieldForGeneratedMethod(m);
+                    var info = f != null ? (IntPtr)f.GetValue(null) : IntPtr.Zero;
+                    if (info == IntPtr.Zero) { why = "no native method found"; return -1; }
+                    var code = Marshal.ReadIntPtr(info);   // an IL2CPP MethodInfo starts with the code pointer
+                    if (code == IntPtr.Zero) { why = "no native code found"; return -1; }
+                    var fn = RtlLookupFunctionEntry((ulong)code.ToInt64(), out _, IntPtr.Zero);
+                    if (fn == IntPtr.Zero) return 0;
+                    uint begin = (uint)Marshal.ReadInt32(fn), end = (uint)Marshal.ReadInt32(fn, 4);
+                    return (int)(end - begin);
+                }
+                catch (Exception e) { why = "its code could not be checked (" + e.GetType().Name + ")"; return -1; }
+            }
         }
 
         // ---- the environment ----------------------------------------------------------------------
@@ -140,12 +204,14 @@ namespace DamageTracker
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
-        // Exploders blow up through their own weapon, and the blast reaches other enemies a moment later from a coroutine
-        // (IEDelayedFriendlyFire), so both are covered. All exploder kinds (cryo ones too) share this weapon.
+        // Exploders blow up through their own weapon (ActivateWeapon), and the blast reaches other enemies a moment later
+        // from a coroutine (IEDelayedFriendlyFire), so both are covered. Explode() itself compiles to a few instructions the
+        // game shares with other code, and is left out by the size check: hooking it in 0.5.5 left the game on a black
+        // screen. All exploder kinds (cryo ones too) share this weapon.
         [HarmonyPatch]
         private static class EnvExploder
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosionWeaponHandler), "Explode", "FriendlyFire");
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosionWeaponHandler), "ActivateWeapon", "Explode", "FriendlyFire");
             private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Exploders");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }

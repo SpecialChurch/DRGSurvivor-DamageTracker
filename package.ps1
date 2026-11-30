@@ -21,7 +21,9 @@ function Publish-Release($ver, $zip) {
     git fetch --quiet
     if (git status --porcelain) { throw "uncommitted changes. Commit and push, then run package.bat again to publish $tag." }
     $head = git rev-parse HEAD
-    if ($head -ne (git rev-parse origin/main)) { throw "local main and origin/main differ. Push or pull, then run package.bat again to publish $tag." }
+    $default = git symbolic-ref --quiet --short refs/remotes/origin/HEAD
+    if (-not $default) { $default = "origin/master" }
+    if ($head -ne (git rev-parse $default)) { throw "this commit is not the tip of $default. Push or pull, then run package.bat again to publish $tag." }
     gh release create $tag $zip --target $head --title "DamageTracker $ver" --generate-notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
     Write-Host "Published release $tag" -ForegroundColor Green
