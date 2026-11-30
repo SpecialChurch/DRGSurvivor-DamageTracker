@@ -422,6 +422,7 @@ namespace DamageTracker
                 if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "crit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
                 for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = "Damage over time: the ticks of a status, grouped by damage type. The status panel shows who applied them.";
+                else if (s.Kind == Kind.Hazard) t.Note = "Damage to enemies from the map, exploders or the supply pod, counted as the health it took off them.";
                 return t;
             }
             var sr = SRows[id];
@@ -442,7 +443,7 @@ namespace DamageTracker
             {
                 case Kind.Weapon: return "Weapon";
                 case Kind.Dot: return "Damage over time";
-                case Kind.Hazard: return "Hazard";
+                case Kind.Hazard: return "Environment";
                 case Kind.Untracked: return "Not attributed";
                 case Kind.Direct: return "Melee";
                 case Kind.Artifact: return "Artifact";

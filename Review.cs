@@ -764,6 +764,7 @@ namespace DamageTracker
             for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
             if (s.Frozen > 0) t.Row(Fmt.Num(s.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
             if (s.Kind == Kind.Dot) t.Note = "Status ticks land here by damage type, not on the weapon that applied them. The weapons' status counts show who applied them.";
+            else if (s.Kind == Kind.Hazard) t.Note = "Damage to enemies the game did not count as a weapon's: map hazards, exploders, the supply pod. Counted as the health it took off them, and included in the run total.";
             else if (D.Sib[i] > 0) t.Note = "Shares its damage type color with a bigger source, so its line is dashed.";
             else if (pinned == i) t.Note = "Kept highlighted. Click it again to let go.";
             else t.Note = "Click to keep its line highlighted.";

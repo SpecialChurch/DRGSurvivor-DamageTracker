@@ -63,6 +63,7 @@ namespace DamageTracker
             if (!string.IsNullOrEmpty(r.Mission)) sb.Append(",\"mis\":\"").Append(Esc(r.Mission)).Append('"');
             if (!string.IsNullOrEmpty(r.Biome)) sb.Append(",\"bio\":\"").Append(Esc(r.Biome)).Append('"');
             if (r.Hazard >= 0) sb.Append(",\"hz\":").Append(r.Hazard);
+            if (r.EnvTotal > 0) sb.Append(",\"env\":").Append(r.EnvTotal.ToString("0", Inv));
             sb.Append(",\"threat\":").Append(r.MaxThreat).Append(",\"rolls\":").Append(r.Rolls).Append(",\"crits\":").Append(r.Crits).Append(",\"supers\":").Append(r.Supers).Append(",\"chs\":").Append(r.ChanceSum.ToString("0.###", Inv));
             sb.Append(",\"stat\":"); Arr(sb, r.StatusGlobal);
             sb.Append(",\"sp\":"); Arr(sb, r.Spread);
@@ -129,6 +130,7 @@ namespace DamageTracker
             if (e.TryGetProperty("mis", out var mis)) r.Mission = mis.GetString();
             if (e.TryGetProperty("bio", out var bio)) r.Biome = bio.GetString();
             if (e.TryGetProperty("hz", out var hz)) r.Hazard = hz.GetInt32();
+            if (e.TryGetProperty("env", out var env)) r.EnvTotal = env.GetDouble();
             Fill(e.GetProperty("stat"), r.StatusGlobal);
             if (e.TryGetProperty("sp", out var sp)) Fill(sp, r.Spread);
             // Runs saved before frozen was counted on its own kept it as the seventh status.

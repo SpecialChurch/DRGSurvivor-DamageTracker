@@ -19,7 +19,7 @@ using EGameState = GameController.EGameState;
 
 namespace DamageTracker
 {
-    internal enum Sec { Tick, Damage, Status, Roll, Melee, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, HudText, Count }
+    internal enum Sec { Tick, Damage, Status, Roll, Melee, Hit, Rebuild, HudDraw, ReviewDraw, IconPump, ReviewOpen, HudText, Count }
 
     internal static class Perf
     {
@@ -44,7 +44,7 @@ namespace DamageTracker
             if (start == 0) return;
             long d = Stopwatch.GetTimestamp() - start;
             int i = (int)s;
-            if (s >= Sec.Damage && s <= Sec.Melee) FrameHooks++;
+            if (s >= Sec.Damage && s <= Sec.Hit) FrameHooks++;
             Calls[i]++;
             Sum[i] += d;
             if (d > Max[i]) Max[i] = d;

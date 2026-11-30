@@ -56,7 +56,8 @@ namespace DamageTracker
         public string Id;
         public DateTime Start;
         public float Duration;
-        public double Total;
+        public double Total;      // everything, the environment included
+        public double EnvTotal;   // the part dealt by the environment: hazards, exploders, the supply pod
         public int MaxThreat;
         public string Mission, Biome;   // the game's mission type (Elimination, Escort, EggHunt, Pursuit) and biome name
         public int Hazard = -1;         // the game's hazard level index

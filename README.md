@@ -35,6 +35,13 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - **Default Melee:** covers all _default_ melee damage, so the pickaxe hits, punches, and Demolisher's Rockdozer.
 - **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
 - **Anything unclaimed so far:** goes to "Other sources" until they have support added to the mod.
+- **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted here, as the health it took off the enemy, and gets its own row:
+  - by the map feature whose code dealt it: Supply Pod, Explosive Plant, Explosive Spore, Falling Icicle, Desert Twister, Hot Rock, Red Vine
+  - by the kind of enemy that dealt it, from the game's own enemy type: Exploders (all three kinds, cryo ones included)
+  - by the game's damage source name (Toxic Fumes, Mutator, Wind)
+  - anything else as "Environment", with its call stack in the log so it can be named
+
+  Enemies the supply pod kills outright count the health they had left. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
 
 ## Run Review
 Opens on the end screen, or with F8 from the menu. Two pages, switched with the tabs at the top or Tab.
@@ -140,13 +147,14 @@ Performance lines:
 
 Status and threat lines:
 - `Status report` at the end of a run: for every source, the game's own count against what the mod placed, any shortfall, and what was left with no source.
+- `Environment report` at the end of a run: hits by the player side, player hits with no attacker set, environment hits and outright kills, each environment source's total, and enemies killed outright with no known cause. `Enemies damaging enemies: ...` and `Environment source: ...` mark the first of each.
 - `... with no known source ... came from:` is the game's call stack for a sample of unclaimed statuses and freezes (the 1st, 10th, 100th and so on of each), so the code behind them can be found and hooked.
 - `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter.
 
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
 - Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
-- Statuses from the environment (falling icicles and frozen enemies in the ice biome, for example) show as "Other sources" until the call stacks in the log show which game code applies them.
+- Environment damage hasn't been checked in play yet. The end of run `Environment report` in the log shows the hit counts, each source's total, and any enemies killed outright with no known cause.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing

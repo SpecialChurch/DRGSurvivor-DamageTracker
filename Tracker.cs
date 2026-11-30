@@ -55,7 +55,7 @@ namespace DamageTracker
 
         private static readonly double[,] Cat = new double[10, 6];
         private static readonly double[] CatSum = new double[10];
-        private static readonly SourceRec[] Dot = new SourceRec[6], Haz = new SourceRec[10];
+        private static readonly SourceRec[] Dot = new SourceRec[6];
         private static SourceRec untracked;
         private static readonly SourceRec[] CtxStack = new SourceRec[8];
         private static readonly Dictionary<string, SourceRec> CtxByName = new();
@@ -96,7 +96,15 @@ namespace DamageTracker
             Array.Clear(Cat, 0, Cat.Length);
             Array.Clear(CatSum, 0, CatSum.Length);
             Array.Clear(Dot, 0, Dot.Length);
-            Array.Clear(Haz, 0, Haz.Length);
+            Array.Clear(HazLedger, 0, 6);
+            Array.Clear(EnvOnly, 0, 6);
+            EnvByName.Clear();
+            EnvPending.Clear();
+            AttackerName.Clear();
+            hitDepth = 0;
+            hitsPlayer = hitsNoAttackerPlayer = hitsEnv = envKills = strayKills = 0;
+            strayHp = 0;
+            EnvCtx = null;
             Array.Clear(Loose, 0, Loose.Length);
             Array.Clear(LooseRaw, 0, LooseRaw.Length);
             Array.Clear(LooseSeen, 0, LooseSeen.Length);
@@ -132,6 +140,7 @@ namespace DamageTracker
         {
             var r = Run;
             Settle();
+            SettleEnv();
             Refresh(r);
             Run = null;
             MergeSplits(r);
@@ -139,6 +148,7 @@ namespace DamageTracker
             if (Settings.DebugLog.Value)
             {
                 StatusReport(r);
+                EnvReport(r);
                 LogHooks("Run end hook counts");
                 Plugin.L.LogInfo(Perf.Report());
                 var errs = Guard.Report();
@@ -181,14 +191,208 @@ namespace DamageTracker
             r.Total += d;
             Cat[s, t] += d;
             CatSum[s] += d;
+            if (hitDepth > 0 && hitDepth <= HitStack.Length) HitStack[hitDepth - 1].Player = true;
+            else if (EnvPending.Count > 0) CancelEnv(a);
             if (s == 1) Bump(ref Dot[t], Names.Damage[t] + " DoT", Kind.Dot, t, Names.DamageColor[t], d);
-            else if (s >= 4 && s <= 8) Bump(ref Haz[s], Names.Hazard[s], Kind.Hazard, -1, new Color(0.7f, 0.7f, 0.7f), d);
+            else if (s >= 4 && s <= 8)
+            {
+                var hs = EnvSource(Names.Hazard[s]);
+                hs.Total += d;
+                hs.Dmg[t] += d;
+                HazLedger[t] += d;
+            }
             else if (Ctx != null)
             {
                 Ctx.Total += d;
                 Ctx.Dmg[t] += d;   // the ledger knows the real type, so artifacts split exactly
                 ctxSum += d;
             }
+            else if (EnvCtx != null)
+            {
+                // reported as the player's, but dealt by a map feature's code (a plant the player set off, say)
+                var es = EnvSource(EnvCtx);
+                es.Total += d;
+                es.Dmg[t] += d;
+                ctxSum += d;
+            }
+        }
+
+        // ---- environment: damage to enemies the player did not deal with a weapon --------------------------
+        // Every hit on an enemy goes through Enemy.TakeDamage, which says who dealt it: the player, Bosco, another enemy, or
+        // nobody (the map). The player's own hits are already in the ledger above (OnPlayerDamageDone), so a hit counts here
+        // only when the game did not report it as the player's. It is measured as the health it took off the enemy, and named
+        // by, in order: the map feature whose code is running (supply pod, explosive plant, icicle, see Hooks), the kind of
+        // enemy that dealt it (exploders), the game's own damage source (red vine, hot rock, wind), or plain "Environment",
+        // whose call stacks are logged so the next unnamed hazard can be found. An enemy killed outright while a map feature's
+        // code runs (the supply pod landing on it) counts its remaining health. Nothing here is specific to one hazard: the
+        // names are the only part that lists them.
+
+        private struct HitFrame { public IntPtr Enemy; public long HpBefore; public string Name; public int Type; public bool Player, Env; }
+        private struct EnvHit { public IntPtr Enemy; public long Damage; public string Name; public int Type; public bool Kill; }
+        private static readonly HitFrame[] HitStack = new HitFrame[16];
+        private static int hitDepth;
+        private static readonly List<EnvHit> EnvPending = new();
+        private static readonly Dictionary<IntPtr, string> AttackerName = new();   // "" for the player side
+        private static readonly Dictionary<string, SourceRec> EnvByName = new();
+        private static readonly double[] HazLedger = new double[6], EnvOnly = new double[6];
+        private static readonly HashSet<string> EnvTraced = new();
+        private static long hitsPlayer, hitsNoAttackerPlayer, hitsEnv, envKills, strayKills;
+        private static double strayHp;
+        public static string EnvCtx;   // the map feature whose code is running, if any
+
+        public static string EnterEnv(string name) { var prev = EnvCtx; EnvCtx = name; return prev; }
+        public static void LeaveEnv(string prev) => EnvCtx = prev;
+
+        public static SourceRec EnvSource(string name)
+        {
+            if (!EnvByName.TryGetValue(name, out var s))
+            {
+                s = Add(name, Kind.Hazard, new Color(0.7f, 0.7f, 0.7f));
+                EnvByName[name] = s;
+                if (Settings.DebugLog.Value) Plugin.L.LogInfo("Environment source: " + name);
+            }
+            return s;
+        }
+
+        // Enemy.TakeDamage, before the hit.
+        public static void HitStart(Enemy e, EDamageType type, EDamageSource src, Entity by)
+        {
+            int i = hitDepth++;
+            if (i >= HitStack.Length) return;
+            HitStack[i] = default;
+            if (Run == null || e == null) return;
+            string who = Attacker(by);
+            if (who != null && who.Length == 0) { HitStack[i].Player = true; hitsPlayer++; return; }
+            long hp;
+            try { hp = e.CurrentHP; } catch (Exception) { return; }
+            HitStack[i] = new HitFrame { Enemy = e.Pointer, HpBefore = hp, Type = Names.Dmg(type), Env = true, Name = EnvCtx ?? who ?? HazardName(src) };
+            if (HitStack[i].Name == null) { HitStack[i].Name = "Environment"; EnvTrace("damage from source " + src); }
+        }
+
+        // Enemy.TakeDamage, after the hit.
+        public static void HitEnd(Enemy e)
+        {
+            if (hitDepth == 0) return;
+            int i = --hitDepth;
+            if (i >= HitStack.Length) return;
+            var h = HitStack[i];
+            if (h.Env && h.Player) hitsNoAttackerPlayer++;
+            if (!h.Env || h.Player || e == null) return;
+            long after;
+            try { after = e.CurrentHP; } catch (Exception) { return; }
+            long d = h.HpBefore - Math.Max(0L, after);
+            if (d <= 0) return;
+            NextFrame();
+            EnvPending.Add(new EnvHit { Enemy = h.Enemy, Damage = d, Name = h.Name, Type = h.Type });
+        }
+
+        // Enemy.Die. Most deaths come from a hit and the enemy has no health left by now. One with health left was killed
+        // outright: inside a map feature's code that is its damage, anywhere else it is only counted for the report.
+        public static void Killed(Enemy e)
+        {
+            if (Run == null || e == null) return;
+            long hp;
+            try { hp = e.CurrentHP; } catch (Exception) { return; }
+            if (hp <= 0) return;
+            if (EnvCtx == null) { strayKills++; strayHp += hp; return; }
+            NextFrame();
+            EnvPending.Add(new EnvHit { Enemy = e.Pointer, Damage = hp, Name = EnvCtx, Type = -1, Kill = true });
+        }
+
+        // The game reported a hit as the player's after the hit was over: it is not environment damage after all.
+        private static void CancelEnv(PlayerDamageDoneArgs a)
+        {
+            IntPtr p;
+            try { var en = a.Enemy; if (en == null) return; p = en.Pointer; } catch (Exception) { return; }
+            for (int i = EnvPending.Count - 1; i >= 0; i--)
+                if (EnvPending[i].Enemy == p && !EnvPending[i].Kill) { EnvPending.RemoveAt(i); return; }
+        }
+
+        private static void SettleEnv()
+        {
+            var r = Run;
+            if (r == null) { EnvPending.Clear(); return; }
+            for (int i = 0; i < EnvPending.Count; i++)
+            {
+                var h = EnvPending[i];
+                var s = EnvSource(h.Name);
+                s.Total += h.Damage;
+                if (h.Type >= 0) { s.Dmg[h.Type] += h.Damage; EnvOnly[h.Type] += h.Damage; }
+                r.Total += h.Damage;
+                r.EnvTotal += h.Damage;
+                hitsEnv++;
+                if (h.Kill) envKills++;
+            }
+            EnvPending.Clear();
+        }
+
+        // "" for the player and Bosco, the kind of enemy for an enemy ("Exploders"), null for nobody. Cached per attacker.
+        private static string Attacker(Entity by)
+        {
+            if (by == null) return null;
+            IntPtr p = by.Pointer;
+            if (AttackerName.TryGetValue(p, out var name)) return name;
+            name = null;
+            try
+            {
+                if (by.TryCast<Player>() != null || by.TryCast<Assets.Scripts.Bosco>() != null) name = "";
+                else
+                {
+                    var en = by.TryCast<Enemy>();
+                    if (en != null) name = Title(en.BehaviourType.ToString()) + "s";
+                }
+            }
+            catch (Exception) { }
+            if (AttackerName.Count > 4000) AttackerName.Clear();
+            AttackerName[p] = name;
+            if (!string.IsNullOrEmpty(name) && FirstTime("attacker", name))
+            {
+                string id = "";
+                try { id = by.TryCast<Enemy>().ID.ToString(); } catch (Exception) { }
+                Plugin.L.LogInfo("Enemies damaging enemies: " + name + " (first one seen: " + id + ")");
+            }
+            return name;
+        }
+
+        // The game's own name for damage that comes from the map itself.
+        private static string HazardName(EDamageSource s)
+        {
+            int i = Names.Src(s);
+            if (i >= 4 && i <= 8) return Names.Hazard[i];
+            return s == EDamageSource.WIND ? "Wind" : null;
+        }
+
+        // "BOSS_DREADNOUGHT" to "Boss Dreadnought".
+        private static string Title(string s)
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            bool up = true;
+            foreach (char c in s)
+            {
+                if (c == '_') { sb.Append(' '); up = true; continue; }
+                sb.Append(up ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c));
+                up = false;
+            }
+            return sb.ToString();
+        }
+
+        private static void EnvTrace(string what)
+        {
+            if (!Settings.DebugLog.Value || traceBroken || EnvTraced.Count >= 12 || !EnvTraced.Add(what)) return;
+            try { Plugin.L.LogInfo("Environment " + what + " with no known cause, at " + Fmt.Time(Clock) + ", came from: " + Chain(StackTraceUtility.ExtractStackTrace())); }
+            catch (Exception) { traceBroken = true; }
+        }
+
+        private static void EnvReport(Run r)
+        {
+            // hitsNoAttackerPlayer: hits with no attacker that the game still reported as the player's. If that is most of the
+            // player's hits, the attacker check is not doing the filtering and the hit hook costs more than it needs to.
+            var sb = new System.Text.StringBuilder("Environment report: hits by the player side=").Append(hitsPlayer).Append(" player hits with no attacker=").Append(hitsNoAttackerPlayer)
+                .Append(" environment hits=").Append(hitsEnv)
+                .Append(" outright kills=").Append(envKills).Append(" total=").Append(Fmt.Num(r.EnvTotal));
+            foreach (var kv in EnvByName) sb.Append(" | ").Append(kv.Key).Append(' ').Append(Fmt.Num(kv.Value.Total));
+            if (strayKills > 0) sb.Append(" | enemies killed outright with no known cause: ").Append(strayKills).Append(" (").Append(Fmt.Num(strayHp)).Append(" health)");
+            Plugin.L.LogInfo(sb.ToString());
         }
 
         // ---- non weapon sources (melee, artifacts, class artifacts) ---------------------------
@@ -463,6 +667,9 @@ namespace DamageTracker
                 return;
             }
             if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type)) { Place(Ctx, type, disp, raw); return; }
+            // A map feature's code, or a hit by one (an exploder blowing up), applying it.
+            string env = EnvCtx ?? (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player ? HitStack[hitDepth - 1].Name : null);
+            if (env != null) { Place(EnvSource(env), type, disp, raw); return; }
             Loose[type] += disp;
             LooseRaw[type] += raw;
             Pending.Add(new Unplaced { Type = type, Disp = disp, Raw = raw });
@@ -507,6 +714,7 @@ namespace DamageTracker
             int f = Time.frameCount;
             if (f == pendFrame) return;
             Settle();
+            SettleEnv();
             pendFrame = f;
         }
 
@@ -699,6 +907,8 @@ namespace DamageTracker
             var s = StatusCtx != null ? Weapon(StatusCtx) : null;
             if (s != null) s.Frozen++;
             else if (Ctx != null) Ctx.Frozen++;
+            else if (EnvCtx != null) EnvSource(EnvCtx).Frozen++;
+            else if (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player) EnvSource(HitStack[hitDepth - 1].Name).Frozen++;
             else { LooseFrozen++; Trace(6, 0); }
         }
 
@@ -821,7 +1031,7 @@ namespace DamageTracker
                     float age = Math.Max(1f, Clock - s.First);
                     s.Dps = s.Total / age;
                     if (s.Kind == Kind.Dot && s.Type >= 0) s.Dmg[s.Type] = s.Total;
-                    if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct)
+                    if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct || s.Kind == Kind.Hazard)
                     {
                         double known = 0;
                         for (int k = 1; k < Names.StatusEnd; k++) known += s.Status[k];
@@ -896,7 +1106,8 @@ namespace DamageTracker
             for (int t = 0; t < 6; t++)
             {
                 double led = Cat[0, t] + Cat[2, t] + Cat[3, t] + Cat[9, t], mine = 0;
-                foreach (var s in r.Sources) if (s.Kind != Kind.Dot && s.Kind != Kind.Hazard) mine += s.Dmg[t];
+                foreach (var s in r.Sources) if (s.Kind != Kind.Dot) mine += s.Dmg[t];
+                mine -= HazLedger[t] + EnvOnly[t];   // hazards from the ledger and environment hits are not in the ledger total compared here
                 if (led > 0 || mine > 0) sb.Append(" | typeCheck ").Append(Names.Damage[t]).Append(" ledger=").Append(Fmt.Num(led)).Append(" sources=").Append(Fmt.Num(mine));
             }
             sb.Append(" | spread=").Append(Fmt.Num(r.Spread[4])).Append('/').Append(Fmt.Num(r.Spread[5])).Append(" noSource=").Append(Fmt.Num(Loose[1] + Loose[2] + Loose[3] + Loose[4] + Loose[5])).Append(" frozen=").Append(Fmt.Num(r.Frozen));

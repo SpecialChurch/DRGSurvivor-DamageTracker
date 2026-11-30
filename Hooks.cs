@@ -85,6 +85,89 @@ namespace DamageTracker
 
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
 
+        // Every declared method of a type whose name contains one of the parts. Used for map features, so compiler made
+        // callbacks (the supply pod's landing, for one) are covered along with the method that sets them up.
+        private static IEnumerable<MethodBase> Containing(Type type, params string[] parts)
+        {
+            foreach (var m in AccessTools.GetDeclaredMethods(type))
+                foreach (var p in parts)
+                    if (m.Name.Contains(p)) { yield return m; break; }
+        }
+
+        // ---- the environment ----------------------------------------------------------------------
+        // Every hit on an enemy, whoever dealt it, and every death. See Tracker.HitStart for how a hit that is not the
+        // player's is measured and named.
+
+        [HarmonyPatch(typeof(Enemy), "TakeDamage")]
+        private static class EnemyHit
+        {
+            private static void Prefix(Enemy __instance, EDamageType __2, EDamageSource __4, Entity __5) { long t = Perf.T(); Tracker.HitStart(__instance, __2, __4, __5); Perf.Add(Sec.Hit, t); }
+            private static void Finalizer(Enemy __instance) { long t = Perf.T(); Tracker.HitEnd(__instance); Perf.Add(Sec.Hit, t); }
+        }
+
+        [HarmonyPatch(typeof(Enemy), "Die")]
+        private static class EnemyDie { private static void Prefix(Enemy __instance) { long t = Perf.T(); Tracker.Killed(__instance); Perf.Add(Sec.Hit, t); } }
+
+        // Map features that hurt enemies. While their code runs, damage, outright kills, statuses and freezes that are not the
+        // player's go to a source with the feature's name. The names match the game's own damage source names where there is
+        // one (Falling Icicle, Hot Rock, Red Vine), so both routes land on the same row. A feature missing from this list is
+        // still counted, as "Environment", with its call stack in the log.
+        [HarmonyPatch]
+        private static class EnvSupplyPod
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(SupplyPod), "HandleLanding");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Supply Pod");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvExplosivePlant
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosivePlant), "Explode");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Explosive Plant");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvExplosiveSpore
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.ExplosiveSpore), "Explode");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Explosive Spore");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvFallingIcicle
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.GlacialStrataFallingIcicle), "OnLand");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Falling Icicle");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvDesertTwister
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.DesertTwisterSystem), "TickDamage");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Desert Twister");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvHotRock
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.HotRockSystem), "Tick");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Hot Rock");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        [HarmonyPatch]
+        private static class EnvRedVine
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.RedVineSystem), "Tick");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Red Vine");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
         // ---- run state, damage ledger, crits ------------------------------------------------
 
         [HarmonyPatch(typeof(GameController), "UpdateGameState")]
