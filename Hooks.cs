@@ -130,6 +130,21 @@ namespace DamageTracker
         [HarmonyPatch(typeof(CoreStatTracker), "OnThreatLevel")]
         private static class ThreatLevel { private static void Prefix(int __0) => Tracker.Threat(__0); }
 
+        // The game's threat counter, read every frame, and the run settings it is given, read once per run for the mission
+        // type, biome and hazard level. Awake covers a counter that is created without being injected.
+        [HarmonyPatch(typeof(MinionGrower), "Inject")]
+        private static class GrowerInject
+        {
+            private static void Postfix(MinionGrower __instance, RunSettingsManager __2)
+            {
+                Tracker.Grower = __instance;
+                if (__2 != null) Tracker.RunSettings = __2;
+            }
+        }
+
+        [HarmonyPatch(typeof(MinionGrower), "Awake")]
+        private static class GrowerAwake { private static void Postfix(MinionGrower __instance) => Tracker.Grower = __instance; }
+
         [HarmonyPatch(typeof(CoreStatTracker), "OnCoreRunStarted")]
         private static class CoreStarted { private static void Postfix() => Tracker.EnsureRun(); }
 
@@ -170,8 +185,12 @@ namespace DamageTracker
         [HarmonyPatch(typeof(WeaponHandler), "OnDestroy")]
         private static class WeaponDestroy { private static void Prefix(WeaponHandler __instance) => Tracker.WeaponGone(__instance); }
 
+        // The game adding status stacks to a weapon's own total, whatever applied them. See Tracker.StatusApplied.
         [HarmonyPatch(typeof(WeaponHandler), "TrackStatusEffects")]
-        private static class WeaponStatus { private static void Postfix(WeaponHandler __instance) => Tracker.WeaponStatus(__instance); }
+        private static class WeaponStatus
+        {
+            private static void Postfix(WeaponHandler __instance, int __0) { long t = Perf.T(); Tracker.WeaponTracked(__instance, __0); Perf.Add(Sec.Status, t); }
+        }
 
         // Also one of the three places a freeze can start: the frozen state is read before and after, for that type only.
         [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]

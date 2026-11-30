@@ -24,13 +24,18 @@ namespace DamageTracker
         public static Run Run, Last;
         public static EGameState State = EGameState.SPLASH;
         public static RunStateManager Rsm;
+        public static MinionGrower Grower;          // the game's threat counter
+        public static RunSettingsManager RunSettings;
+        public static int CurThreat;                // threat right now, read from the game every frame
+        private static bool growerBroken;
         public static float Clock;
         public static bool RollSuper, Boscoing;
         public static SourceRec Ctx; // the non weapon source whose code is running right now, if any
         public static WeaponHandler StatusCtx;
         public static bool StatusOther;       // true inside ApplyOtherStatusEffects, the extra statuses a build adds to hits
         public static int SpreadDepth;        // above zero while a status is jumping to nearby enemies
-        private static readonly double[] Loose = new double[7];   // applications with no known source, logged only
+        private static readonly double[] Loose = new double[7], LooseRaw = new double[7];   // applications with no known source
+        private static double LooseFrozen;
 
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
         public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
@@ -93,6 +98,14 @@ namespace DamageTracker
             Array.Clear(Dot, 0, Dot.Length);
             Array.Clear(Haz, 0, Haz.Length);
             Array.Clear(Loose, 0, Loose.Length);
+            Array.Clear(LooseRaw, 0, LooseRaw.Length);
+            Array.Clear(LooseSeen, 0, LooseSeen.Length);
+            LooseFrozen = 0;
+            Pending.Clear();
+            Touched.Clear();
+            pendFrame = -1;
+            pairedByType = pairedExact = 0;
+            CurThreat = 0;
             SpreadDepth = 0;
             bossPtr = IntPtr.Zero;
             untracked = null;
@@ -118,12 +131,14 @@ namespace DamageTracker
         private static void Finish()
         {
             var r = Run;
-            Run = null;
+            Settle();
             Refresh(r);
+            Run = null;
             MergeSplits(r);
             r.Duration = Clock;
             if (Settings.DebugLog.Value)
             {
+                StatusReport(r);
                 LogHooks("Run end hook counts");
                 Plugin.L.LogInfo(Perf.Report());
                 var errs = Guard.Report();
@@ -140,6 +155,8 @@ namespace DamageTracker
         {
             var r = Run;
             if (r == null || State != EGameState.CORE || dt <= 0f) return;
+            NextFrame();
+            PollThreat();
             Clock += dt;
             if (Clock >= nextSample)
             {
@@ -272,10 +289,47 @@ namespace DamageTracker
             return s;
         }
 
+        // Threat. 0.5.2 and earlier kept only the highest threat of the whole run, so after depth 1 reached 3 every later sample
+        // said 3, even though elimination missions start threat over at each depth. The game's own counter
+        // (MinionGrower.CurrentTick) is now read every frame, so every mission type's rules come through as they are, resets
+        // included, without the mod having to know them. CoreStatTracker.OnThreatLevel is only used if the counter cannot be read.
         public static void Threat(int level)
         {
+            if (Grower == null || growerBroken) SetThreat(level);
+        }
+
+        private static void PollThreat()
+        {
+            if (Grower == null || growerBroken) return;
+            int t;
+            try { t = Grower.CurrentTick; }
+            catch (Exception e) { growerBroken = true; Plugin.L.LogWarning("Could not read the game's threat counter, using its threat events instead: " + e.Message); return; }
+            if (t != CurThreat) SetThreat(t);
+        }
+
+        private static void SetThreat(int level)
+        {
             var r = Run;
-            if (r != null && level > r.MaxThreat) { r.MaxThreat = level; Event("threat", "Threat " + level); }
+            if (r == null || level == CurThreat) return;
+            int was = CurThreat;
+            CurThreat = level;
+            if (level > r.MaxThreat) r.MaxThreat = level;
+            Event("threat", "Threat " + level);
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Threat " + was + " to " + level + " in depth " + (depth + 1) + " at " + Fmt.Time(Clock));
+        }
+
+        // Mission type, biome and hazard level, read once per run so the review and the log can be read with the right rules.
+        private static void ReadRunInfo(Run r)
+        {
+            if (r.Mission != null) return;
+            var rs = RunSettings;
+            if (rs == null) { r.Mission = ""; LogOnce("norunsettings", "Run settings not found, mission type unknown"); return; }
+            try { r.Mission = rs.MainMissionType.ToString(); } catch (Exception) { r.Mission = ""; }
+            try { if (rs.IsEndless) r.Mission += " (endless)"; } catch (Exception) { }
+            try { var b = rs.BiomeData; if (b != null) r.Biome = b.DisplayName; } catch (Exception) { }
+            try { r.Hazard = rs.HazardLevelIndex; } catch (Exception) { }
+            if (Settings.DebugLog.Value)
+                Plugin.L.LogInfo("Run: mission " + r.Mission + ", biome " + (r.Biome ?? "?") + ", hazard level index " + r.Hazard + ", threat counter " + (Grower != null ? "found" : "not found"));
         }
 
         public static void Event(string kind, string text)
@@ -371,71 +425,250 @@ namespace DamageTracker
 
         // ---- status effects -----------------------------------------------------------------
 
-        // A status is credited only when the code that applied it is known: a weapon's own apply method, or an
-        // artifact whose damage type can produce that status. Anything else, such as a status jumping from one
-        // enemy to its neighbors or one applied by game code we do not hook, is not given to a source. Guessing
-        // from the nearest weapon is what used to credit corrode to a fire belt.
+        // How a status gets its source, in order:
+        //   1. Inside a weapon's own apply method (ApplyStatusEffects / ApplyOtherStatusEffects): that weapon.
+        //   2. Inside an artifact or other context source whose damage type can produce it: that source.
+        //   3. Otherwise it waits in this frame's unplaced list. The game credits every weapon's statuses through one call,
+        //      WeaponHandler.TrackStatusEffects(stacks), whatever applied them: the weapon, its projectiles, its drones,
+        //      trails or zones. When the frame is over, a weapon the game credited with more stacks than the hooks placed
+        //      on it takes the frame's unplaced applications (Settle). That gives the right status type for things the
+        //      hooks cannot see, and needs no list of special cases.
+        //   4. Whatever no weapon claims is shown as "Other sources": the environment (ice biome freezes, for one) and code
+        //      the mod does not know yet. With the debug log on, where those come from is logged (Trace).
+        // Statuses that jump to nearby enemies are counted apart as spread, since the game does not credit them to a weapon.
         public static void StatusApplied(int type, int stacks)
         {
             var r = Run;
             if (r == null || type == 0) return;
             if (type == 6) return; // frozen is counted when an enemy really freezes, see FreezeStarted
-            if (type == 1)
-            {
-                // Cold reports raw stack numbers that are not comparable to other statuses, so count each application once.
-                if (slowLogged < 6 && Settings.DebugLog.Value) { slowLogged++; Plugin.L.LogInfo("Status " + Names.Status[type] + " raw=" + stacks); }
-                stacks = 1;
-            }
-            if (SpreadDepth > 0) { r.Spread[type] += stacks; return; }
+            NextFrame();
+            // The game marks "freeze at once" with a million cold stacks and does not count those toward any weapon, so they
+            // stay out of the raw count used to match the game. Cold is shown per application, since its stack numbers are
+            // not comparable to the other statuses.
+            double raw = stacks >= 1000000 ? 0 : stacks, disp = type == 1 ? 1 : stacks;
+            if (type == 1 && slowLogged < 6 && Settings.DebugLog.Value) { slowLogged++; Plugin.L.LogInfo("Status Cold raw=" + stacks); }
+            if (SpreadDepth > 0) { r.Spread[type] += disp; return; }
+            r.StatusGlobal[type] += disp;
             // Weapon() and not a plain lookup: a weapon whose first act is applying a status is registered here.
             SourceRec s = StatusCtx != null ? Weapon(StatusCtx) : null;
             if (s != null)
             {
-                r.StatusGlobal[type] += stacks;
-                s.Status[type] += stacks;
+                Place(s, type, disp, raw);
                 int k = type * 2 + (StatusOther ? 1 : 0);
                 if (!StatusSeen[k] && Settings.DebugLog.Value)
                 {
                     StatusSeen[k] = true;
                     Plugin.L.LogInfo("Status " + Names.Status[type] + " first applied through " + (StatusOther ? "ApplyOtherStatusEffects" : "ApplyStatusEffects") + " by " + s.Name);
                 }
+                return;
             }
-            else if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type))
+            if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type)) { Place(Ctx, type, disp, raw); return; }
+            Loose[type] += disp;
+            LooseRaw[type] += raw;
+            Pending.Add(new Unplaced { Type = type, Disp = disp, Raw = raw });
+            if (Ctx != null && FirstTime("mismatch", Ctx.Name, Names.Status[type]))
+                Plugin.L.LogInfo("Status " + Names.Status[type] + " arrived inside " + Ctx.Name + " (" + (Ctx.Type >= 0 ? Names.Damage[Ctx.Type] : "any") + ") and was not credited to it");
+            Trace(type, stacks);
+        }
+
+        private static void Place(SourceRec s, int type, double disp, double raw)
+        {
+            s.Status[type] += disp;
+            s.StatusRaw[type] += raw;
+            if (s.Kind == Kind.Weapon) { s.FramePlaced += raw; Touch(s); }
+        }
+
+        private static void Touch(SourceRec s)
+        {
+            if (s.InFrame) return;
+            s.InFrame = true;
+            Touched.Add(s);
+        }
+
+        // WeaponHandler.TrackStatusEffects(stacks): the game adding status stacks to a weapon's total.
+        public static void WeaponTracked(WeaponHandler h, int stacks)
+        {
+            if (Run == null || stacks <= 0) return;
+            var s = Weapon(h);
+            if (s == null) return;
+            NextFrame();
+            s.FrameTracked += stacks;
+            Touch(s);
+        }
+
+        private struct Unplaced { public int Type; public double Disp, Raw; }
+        private static readonly List<Unplaced> Pending = new();
+        private static readonly List<SourceRec> Touched = new();
+        private static int pendFrame = -1;
+        private static long pairedByType, pairedExact;
+
+        private static void NextFrame()
+        {
+            int f = Time.frameCount;
+            if (f == pendFrame) return;
+            Settle();
+            pendFrame = f;
+        }
+
+        // Once a frame is over, order inside it no longer matters. Each weapon the game credited with more stacks than the
+        // hooks placed on it takes that frame's unplaced applications: first of statuses it is known to apply, then any single
+        // one whose stack count is exactly what is still missing. What stays missing is noted on the weapon (Unmatched) and
+        // the regular reconcile below can still fill it from the pools.
+        private static void Settle()
+        {
+            for (int w = 0; w < Touched.Count; w++)
             {
-                r.StatusGlobal[type] += stacks;
-                Ctx.Status[type] += stacks;
+                var s = Touched[w];
+                // If the game credits a weapon a frame after the hit, the hooks are ahead in one frame and the game in the
+                // next. A shortfall from a frame where the hooks placed something carries over for one frame only, so it can
+                // cancel that lag but never builds up and swallows real gaps later.
+                double carry = s.CarryFrame == pendFrame - 1 ? s.Carry : 0;
+                double missing = carry + s.FrameTracked - s.FramePlaced;
+                s.Carry = 0;
+                if (missing < -0.5 && s.FramePlaced > 0) { s.Carry = missing; s.CarryFrame = pendFrame; }
+                s.FrameTracked = s.FramePlaced = 0;
+                s.InFrame = false;
+                if (missing < 0.5) continue;
+                for (int i = Pending.Count - 1; i >= 0 && missing >= 0.5; i--)
+                {
+                    var u = Pending[i];
+                    if (u.Raw <= 0 || !Applies(s, u.Type)) continue;
+                    missing -= Take(s, ref u, missing);
+                    Pending[i] = u;
+                    pairedByType++;
+                }
+                for (int i = Pending.Count - 1; i >= 0 && missing >= 0.5; i--)
+                {
+                    var u = Pending[i];
+                    if (u.Raw <= 0 || Math.Abs(u.Raw - missing) > 0.5) continue;
+                    missing -= Take(s, ref u, missing);
+                    Pending[i] = u;
+                    pairedExact++;
+                }
+                if (missing >= 0.5) s.Unmatched += missing;
             }
-            else
+            Touched.Clear();
+            Pending.Clear();
+        }
+
+        // Moves up to want raw stacks of one unplaced application onto a source.
+        private static double Take(SourceRec s, ref Unplaced u, double want)
+        {
+            double take = Math.Min(u.Raw, want), disp = u.Disp * take / u.Raw;
+            Loose[u.Type] -= disp;
+            LooseRaw[u.Type] -= take;
+            s.Status[u.Type] += disp;
+            s.StatusRaw[u.Type] += take;
+            u.Raw -= take;
+            u.Disp -= disp;
+            return take;
+        }
+
+        // A status the source is known to apply: one it has applied through the hooks, or the one its damage type applies.
+        private static bool Applies(SourceRec s, int status) => s.StatusRaw[status] > 0 || s.Status[status] > 0 || StatusOf(s.Type) == status;
+
+        // The safety net, run with every refresh. A weapon whose game total is still ahead of what was placed on it takes from
+        // the unplaced pools of the statuses it applies, shared out between weapons by how much each one is missing. A weapon
+        // the hooks credited with more than the game counts keeps it: the hooks saw those applications happen inside its own
+        // apply call, so both numbers are lower bounds. That case is listed in the run end report.
+        private static readonly double[] Want = new double[64];
+
+        private static void PlaceLooseStatus(Run r)
+        {
+            int n = Math.Min(r.Sources.Count, Want.Length);
+            for (int k = 1; k < Names.StatusEnd; k++)
             {
-                r.StatusGlobal[type] += stacks;
-                Loose[type] += stacks;
-                if (Ctx != null && FirstTime("mismatch", Ctx.Name, Names.Status[type]))
-                    Plugin.L.LogInfo("Status " + Names.Status[type] + " arrived inside " + Ctx.Name + " (" + (Ctx.Type >= 0 ? Names.Damage[Ctx.Type] : "any") + ") and was not credited to it");
+                if (LooseRaw[k] < 1) continue;
+                double want = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    var s = r.Sources[i];
+                    double gap = s.Kind == Kind.Weapon && Applies(s, k) ? Gap(s) : 0;
+                    Want[i] = gap >= 1 ? gap : 0;
+                    want += Want[i];
+                }
+                if (want < 1) continue;
+                double give = Math.Min(LooseRaw[k], want), perRaw = Loose[k] / LooseRaw[k];
+                for (int i = 0; i < n; i++)
+                {
+                    if (Want[i] <= 0) continue;
+                    var s = r.Sources[i];
+                    double raw = give * Want[i] / want, disp = raw * perRaw;
+                    s.StatusRaw[k] += raw;
+                    s.Status[k] += disp;
+                    LooseRaw[k] -= raw;
+                    Loose[k] -= disp;
+                    if (FirstTime("pooled", s.Name, Names.Status[k]))
+                        Plugin.L.LogInfo("Status " + Names.Status[k] + " with no known source placed on " + s.Name + " from the game's own count, by the reconcile");
+                }
             }
         }
 
-        // The game counts every status a weapon applies (TrackedStatusEffectStacks), including ones applied by code we do
-        // not hook, such as the fire trail from a Fist Bomb overclock. Those arrive with no known source. When a weapon's own
-        // count is ahead of what was placed on it, the gap comes out of the unplaced pool for the status its damage type
-        // applies. Cold is left out: the game counts cold in raw stack units and the mod counts applications.
-        private static void PlaceLooseStatus(Run r)
+        // How far the game's own count for a weapon is ahead of what has been placed on it, in game stack units.
+        private static double Gap(SourceRec s)
         {
-            for (int i = 0; i < r.Sources.Count; i++)
+            double placed = 0;
+            for (int k = 1; k < Names.StatusEnd; k++) placed += s.StatusRaw[k];
+            return s.Stacks - placed;
+        }
+
+        // Where statuses with no known source come from, so the code that applies them can be tracked down. A few samples
+        // per status (the 1st, 10th, 100th and so on), and each distinct call chain is logged once. Debug log only.
+        private static readonly int[] LooseSeen = new int[7];
+        private static readonly HashSet<string> Traces = new();
+        private static bool traceBroken;
+
+        private static void Trace(int type, int stacks)
+        {
+            if (!Settings.DebugLog.Value || traceBroken || Traces.Count >= 40) return;
+            int n = ++LooseSeen[type];
+            if (n != 1 && n != 10 && n != 100 && n != 1000 && n != 10000 && n != 100000) return;
+            string chain;
+            try { chain = Chain(StackTraceUtility.ExtractStackTrace()); }
+            catch (Exception e) { traceBroken = true; Plugin.L.LogInfo("Call stacks cannot be read here: " + e.GetType().Name); return; }
+            if (Traces.Add(type + chain))
+                Plugin.L.LogInfo((type == 6 ? "Freeze" : "Status " + Names.Status[type] + " (" + stacks + " stacks)") + " with no known source, at " + Fmt.Time(Clock) + ", came from: " + chain);
+        }
+
+        // The game's own frames from a Unity stack trace, nearest first, without this mod's frames and file details.
+        private static string Chain(string trace)
+        {
+            var sb = new System.Text.StringBuilder();
+            int kept = 0;
+            foreach (var line in (trace ?? "").Split('\n'))
             {
-                var s = r.Sources[i];
-                if (s.Kind != Kind.Weapon) continue;
-                int st = StatusOf(s.Type);
-                if (st <= 1 || Loose[st] < 1) continue;
-                double placed = 0;
-                for (int k = 1; k < Names.StatusEnd; k++) placed += s.Status[k];
-                double gap = s.Stacks - placed;
-                if (gap < 1) continue;
-                double take = Math.Min(gap, Loose[st]);
-                s.Status[st] += take;
-                Loose[st] -= take;
-                if (FirstTime("placed", s.Name, Names.Status[st]))
-                    Plugin.L.LogInfo("Status " + Names.Status[st] + " with no known source placed on " + s.Name + " from the game's own count (" + Fmt.Num(take) + " so far)");
+                string l = line.Trim();
+                if (l.Length == 0 || l.Contains("DamageTracker") || l.Contains("StackTraceUtility") || l.Contains("Harmony") || l.Contains("Trampoline")) continue;
+                int at = l.IndexOf(" (at ");
+                if (at > 0) l = l.Substring(0, at);
+                if (kept > 0) sb.Append(" < ");
+                sb.Append(l);
+                if (++kept >= 7) break;
             }
+            return kept == 0 ? "(no frames)" : sb.ToString();
+        }
+
+        // The run end report: for every source, what the game counted against what was placed and how, and what is left
+        // with no source. A gap that keeps showing up here is the next thing to track down.
+        private static void StatusReport(Run r)
+        {
+            var sb = new System.Text.StringBuilder("Status report:");
+            foreach (var s in r.Sources)
+            {
+                double raw = 0;
+                for (int k = 1; k < Names.StatusEnd; k++) raw += s.StatusRaw[k];
+                if (raw <= 0 && s.Stacks <= 0) continue;
+                sb.Append(" | ").Append(s.Name).Append(": game=").Append(Fmt.Num(s.Stacks)).Append(" placed=").Append(Fmt.Num(raw));
+                if (s.Kind == Kind.Weapon && Math.Abs(s.Stacks - raw) >= 1) sb.Append(s.Stacks > raw ? " short=" : " over=").Append(Fmt.Num(Math.Abs(s.Stacks - raw)));
+                if (s.Unmatched >= 1) sb.Append(" unmatchedInFrame=").Append(Fmt.Num(s.Unmatched));
+            }
+            sb.Append(" | no source:");
+            for (int k = 1; k < Names.StatusEnd; k++) if (Loose[k] >= 1) sb.Append(' ').Append(Names.Status[k]).Append('=').Append(Fmt.Num(Loose[k]));
+            if (LooseFrozen > 0) sb.Append(" Frozen=").Append(Fmt.Num(LooseFrozen));
+            sb.Append(" | spread:");
+            for (int k = 1; k < Names.StatusEnd; k++) if (r.Spread[k] >= 1) sb.Append(' ').Append(Names.Status[k]).Append('=').Append(Fmt.Num(r.Spread[k]));
+            sb.Append(" | matched in frame by type=").Append(pairedByType).Append(" exact=").Append(pairedExact);
+            Plugin.L.LogInfo(sb.ToString());
         }
 
         // The status a damage type applies: Kinetic stuns, Cryo chills, Fire burns, Acid corrodes, Electrical electrocutes.
@@ -466,6 +699,7 @@ namespace DamageTracker
             var s = StatusCtx != null ? Weapon(StatusCtx) : null;
             if (s != null) s.Frozen++;
             else if (Ctx != null) Ctx.Frozen++;
+            else { LooseFrozen++; Trace(6, 0); }
         }
 
         // Some weapons are two handlers: one carries the damage and the other does the crit rolls. The second shows
@@ -525,8 +759,6 @@ namespace DamageTracker
             StatusCtx = f.Ctx;
             StatusOther = f.Other;
         }
-
-        public static void WeaponStatus(WeaponHandler h) => Weapon(h);
 
         // ---- refresh and snapshots ------------------------------------------------------------
 
@@ -604,11 +836,18 @@ namespace DamageTracker
             // Category 9 is damage the game reports with any other source. Context sources can claim it, so it belongs
             // in the pool too, or claimed damage would be taken off "Other sources" twice.
             double rest = CatSum[0] + CatSum[2] + CatSum[3] + CatSum[9] - weaponSum - ctxSum;
-            if (rest > 1)
+            // Statuses and freezes no source claimed sit on the same "Other sources" row as unclaimed damage.
+            double looseSum = 0;
+            for (int k = 1; k < Names.StatusEnd; k++) looseSum += Math.Max(0, Loose[k]);
+            if (rest > 1 || looseSum >= 1 || LooseFrozen > 0)
             {
                 if (untracked == null) untracked = Add("Other sources", Kind.Untracked, new Color(0.65f, 0.55f, 0.8f));
-                untracked.Total = rest;
-                untracked.Dps = rest / Math.Max(1f, Clock - untracked.First);
+                float age = Math.Max(1f, Clock - untracked.First);
+                if (rest > 1) { untracked.Total = rest; untracked.Dps = rest / age; }
+                for (int k = 1; k < Names.StatusEnd; k++) untracked.Status[k] = Math.Max(0, Loose[k]);
+                untracked.Stacks = looseSum;
+                untracked.StackRate = looseSum / age;
+                untracked.Frozen = LooseFrozen;
             }
         }
 
@@ -624,7 +863,8 @@ namespace DamageTracker
             }
             var cum = new double[r.Sources.Count];
             for (int i = 0; i < cum.Length; i++) cum[i] = r.Sources[i].Total;
-            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = r.MaxThreat, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
+            if (r.Mission == null && Clock > 1f) ReadRunInfo(r);
+            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = CurThreat, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
         }
 
         public static int Depth => depth;
@@ -639,7 +879,7 @@ namespace DamageTracker
             try { if (Rsm != null) stage = Rsm.GetRawStageIndex(); } catch (Exception) { }
             sb.Append(" meleeCalls=").Append(meleeCalls).Append(" ctxDamage=").Append(Fmt.Num(ctxSum)).Append(" zones=").Append(ZoneOwner.Count).Append(" projectiles=").Append(ProjOwner.Count);
             if (r.Rolls > 0) sb.Append(" crit=").Append((r.Crits * 100.0 / r.Rolls).ToString("0.0")).Append("% avgChance=").Append((r.ChanceSum * 100.0 / r.Rolls).ToString("0.0"));
-            sb.Append(" stage=").Append(depth).Append(" rawStage=").Append(stage);
+            sb.Append(" stage=").Append(depth).Append(" rawStage=").Append(stage).Append(" threat=").Append(CurThreat).Append('/').Append(r.MaxThreat);
             foreach (var s in r.Sources)
             {
                 if (s.Kind == Kind.Artifact || s.Kind == Kind.Direct)

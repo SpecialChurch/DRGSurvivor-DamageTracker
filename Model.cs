@@ -19,7 +19,7 @@ namespace DamageTracker
         public double Total, Dps;
         public float First;
         public long Hits, Crits, Supers;
-        public double[] Status = new double[7]; // our per type split of this weapon's applications
+        public double[] Status = new double[7]; // per status split of this source's applications (cold counted per application)
         public double TypedTotal;               // weapon total already added to Dmg, see Tracker.Refresh
         public double[] Dmg = new double[6];    // damage split by damage type, for the colored bars
         public double Frozen;                   // enemies this source froze
@@ -29,6 +29,12 @@ namespace DamageTracker
         public List<WeaponHandler> Live;
         public double DeadTotal, DeadStacks;
         public float DeadTime;
+        public double[] StatusRaw = new double[7];   // the same in the game's own stack units, to match TrackedStatusEffectStacks
+        public double FrameTracked, FramePlaced;    // this frame: stacks the game credited, stacks the hooks placed (Tracker.Settle)
+        public double Unmatched;                    // stacks the game credited that no application in the same frame matched
+        public double Carry;                        // the hooks ahead of the game in the last frame, see Tracker.Settle
+        public int CarryFrame = -9;
+        public bool InFrame;
     }
 
     internal sealed class Sample
@@ -52,6 +58,8 @@ namespace DamageTracker
         public float Duration;
         public double Total;
         public int MaxThreat;
+        public string Mission, Biome;   // the game's mission type (Elimination, Escort, EggHunt, Pursuit) and biome name
+        public int Hazard = -1;         // the game's hazard level index
         public long Rolls, Crits, Supers;
         public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
         public double[] StatusGlobal = new double[7];

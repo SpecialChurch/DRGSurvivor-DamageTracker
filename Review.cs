@@ -26,8 +26,8 @@ namespace DamageTracker
 
         private sealed class StageInfo
         {
-            public int Depth, Threat;
-            public float T0, T1;
+            public int Depth, Threat;   // Threat: the highest it got in this depth
+            public float T0, T1, ReachT; // ReachT: when it first got there
             public double Dmg, Dps;
             public double[] Src;
             public readonly double[] Type = new double[6];
@@ -332,7 +332,9 @@ namespace DamageTracker
                 if (k < d.K && smp[k].Depth == smp[start].Depth) continue;
                 var a = start > 0 ? smp[start - 1] : null;
                 var b = smp[k - 1];
-                var sg = new StageInfo { Depth = smp[start].Depth, T0 = a != null ? a.T : 0f, T1 = b.T, Threat = b.Threat, Src = new double[d.N] };
+                var sg = new StageInfo { Depth = smp[start].Depth, T0 = a != null ? a.T : 0f, T1 = b.T, Src = new double[d.N] };
+                for (int q = start; q < k; q++) if (smp[q].Threat > sg.Threat) { sg.Threat = smp[q].Threat; sg.ReachT = smp[q].T; }
+                if (sg.Threat == 0) sg.ReachT = sg.T0;
                 foreach (int i in d.Order)
                 {
                     double v = Cum(b, i) - (a != null ? Cum(a, i) : 0);
@@ -433,24 +435,17 @@ namespace DamageTracker
                 d.Finds.Add(f);
             }
 
-            float ta = -1, tb = -1;
-            int la = 0, lb = 0, count = 0;
-            foreach (var ev in d.Evs)
+            // Threat per depth, from the samples: the depth where it got highest, and how long that took from the start of
+            // that depth. Whether it started over at each depth is read from the data, since that differs by mission type.
+            StageInfo top = null;
+            foreach (var sg in d.Stages)
+                if (sg.Threat > 0 && (top == null || sg.Threat > top.Threat || (sg.Threat == top.Threat && sg.ReachT - sg.T0 < top.ReachT - top.T0))) top = sg;
+            if (top != null)
             {
-                if (ev.Kind != "threat" || ev.Text == null) continue;
-                if (!int.TryParse(ev.Text.Replace("Threat ", ""), out int lv)) continue;
-                count++;
-                if (lv >= 2 && ta < 0) { ta = ev.T; la = lv; }
-                if (lv > lb) { lb = lv; tb = ev.T; }
-            }
-            if (count >= 3 && ta >= 0 && tb > ta)
-            {
-                bool late = d.Dur - tb < 120f;
-                var f = new Finding { Icon = Ico.Threat, Tint = Threat, Lead = "Threat climbed from " + la + " to " + lb, Rest = "in " + Fmt.Time(tb - ta) + (late ? ", near the end." : "."),
-                    Title = "Threat ramp", Span = true, A = ta, B = tb };
-                f.Rows.Add(new[] { Fmt.Time(ta), "threat " + la });
-                f.Rows.Add(new[] { Fmt.Time(tb), "threat " + lb });
-                f.Note = "Roughly one level every " + Mathf.RoundToInt((tb - ta) / Mathf.Max(1, lb - la)) + " s.";
+                var f = new Finding { Icon = Ico.Threat, Tint = Threat, Title = "Threat by depth", Span = true, A = top.T0, B = Mathf.Max(top.ReachT, top.T0 + 1f),
+                    Lead = "Threat reached " + top.Threat + " in " + top.Name + ",", Rest = Fmt.Time(top.ReachT - top.T0) + " after it began." };
+                foreach (var sg in d.Stages) f.Rows.Add(new[] { sg.Threat.ToString(), sg.Name + (sg.Threat > 0 ? ", after " + Fmt.Time(sg.ReachT - sg.T0) : "") });
+                f.Note = ThreatNote(d);
                 d.Finds.Add(f);
             }
 
@@ -481,6 +476,32 @@ namespace DamageTracker
                 f.Rows.Add(new[] { Fmt.Num(run.Rolls), "weapon hits rolled" });
                 d.Finds.Add(f);
             }
+        }
+
+        // How threat behaved between depths in this run, read from the samples rather than assumed from the mission type.
+        private static string ThreatNote(Data d)
+        {
+            var run = d.Run;
+            if (run.Mission == null) return "Runs saved before 0.5.3 only kept the highest threat of the whole run, so later depths repeat it.";
+            int resets = 0, carried = 0;
+            for (int j = 1; j < d.Stages.Count; j++)
+            {
+                var prev = d.Stages[j - 1];
+                int first = FirstThreat(d, d.Stages[j]);
+                if (prev.Threat <= 0) continue;
+                if (first < prev.Threat) resets++; else carried++;
+            }
+            string mode = string.IsNullOrEmpty(run.Mission) ? "" : run.Mission + " mission: ";
+            if (resets > 0 && carried == 0) return mode + "threat started over at every new depth.";
+            if (carried > 0 && resets == 0) return mode + "threat carried over from one depth to the next.";
+            if (resets > 0) return mode + "threat started over at " + resets + " of " + (resets + carried) + " new depths.";
+            return mode + "threat only rose in one depth.";
+        }
+
+        private static int FirstThreat(Data d, StageInfo sg)
+        {
+            foreach (var s in d.Run.Samples) if (s.T > sg.T0 && s.Depth == sg.Depth) return s.Threat;
+            return 0;
         }
 
         // ---- events ----------------------------------------------------------------------------------------------
@@ -754,7 +775,7 @@ namespace DamageTracker
             var t = new TipData { Title = sg.Name, Sub = sg.Time + "  ·  " + Fmt.Time(sg.T1 - sg.T0) + " long", Icon = Icons.Get(Ico.Depth), IconTint = Gfx.Amber };
             t.Row(Fmt.Num(sg.Dmg), "damage, " + sg.Share, Icons.Get(Ico.Dps), Txt.Value);
             t.Row(Fmt.Num(sg.Dps), "DPS", Icons.Get(Ico.Dps), Txt.Value);
-            t.Row(sg.Threat.ToString(), "threat when it ended", Icons.Get(Ico.Threat), Threat);
+            t.Row(sg.Threat.ToString(), "highest threat in this depth", Icons.Get(Ico.Threat), Threat);
             int best = -1;
             foreach (int i in D.Order) if (best < 0 || sg.Src[i] > sg.Src[best]) best = i;
             if (best >= 0 && sg.Dmg > 0) t.Row(D.Run.Sources[best].Name, "led with " + Fmt.Share(sg.Src[best] / sg.Dmg), Hud.ChipIcon(D.Run.Sources[best]), D.Col[best]);
@@ -826,7 +847,8 @@ namespace DamageTracker
             float mx = plate.xMax + 14 * u;
             if (run != null)
             {
-                string meta = run.Start.ToString("yyyy-MM-dd HH:mm", Inv) + "   ·   " + Fmt.Time(D.Dur) + "   ·   " + Fmt.Short(run.Total) + " damage   ·   " + D.Stages.Count + (D.Stages.Count == 1 ? " depth" : " depths");
+                string where = string.IsNullOrEmpty(run.Mission) ? "" : run.Mission + (string.IsNullOrEmpty(run.Biome) ? "" : ", " + run.Biome) + "   ·   ";
+                string meta = run.Start.ToString("yyyy-MM-dd HH:mm", Inv) + "   ·   " + where + Fmt.Time(D.Dur) + "   ·   " + Fmt.Short(run.Total) + " damage   ·   " + D.Stages.Count + (D.Stages.Count == 1 ? " depth" : " depths");
                 float mw = Txt.Width(meta, Txt.Body, Fs(14));
                 T(new Rect(mx, plate.y, mw + 4, plate.height), meta, 14, Txt.Dim);
                 mx += mw + 14 * u;
@@ -908,7 +930,11 @@ namespace DamageTracker
             {
                 case 0: t.Title = "Average DPS"; t.Icon = Icons.Get(Ico.Dps); t.IconTint = Txt.Value; t.Sub = "Total damage over run time"; t.Note = "Includes the slow early depths, so late game DPS is much higher. The sparkline shows how it built up."; break;
                 case 1: t.Title = "Duration"; t.Icon = Icons.Get(Ico.Clock); t.Sub = "From landing to the end screen"; t.Note = "Pauses are not counted."; break;
-                case 2: t.Title = "Max threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = Threat; t.Sub = "Highest threat reached"; t.Note = "Threat rises late in a run and makes enemies tougher. The orange ribbon under the graph shows when it climbed."; break;
+                case 2:
+                    t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = Threat; t.Accent = Threat; t.Sub = "Highest in each depth";
+                    foreach (var sg in D.Stages) t.Row(sg.Threat.ToString(), sg.Name, Icons.Get(Ico.Threat), Threat);
+                    t.Note = ThreatNote(D) + " The orange ribbon under the graph is threat over time.";
+                    break;
                 default:
                     t.Title = "Crit rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = "Share of weapon hits that crit";
                     if (run.Rolls > 0)
@@ -1310,9 +1336,8 @@ namespace DamageTracker
             if (Hot(tl) || Hot(rib))
             {
                 var t = new TipData { Title = "Threat", Sub = "Ribbon height is the threat level, 0 to " + D.MaxThreat, Icon = Icons.Get(Ico.Threat), IconTint = Threat, Accent = Threat };
-                int shown = 0;
-                foreach (var ev in D.Evs) if (ev.Kind == "threat" && shown++ < 8) t.Row(Fmt.Time(ev.T), ev.Text, Icons.Get(Ico.Threat), Threat);
-                if (shown == 0) t.Note = "Threat never rose in this run.";
+                foreach (var sg in D.Stages) t.Row(sg.Threat.ToString(), "highest in " + sg.Name + (sg.Threat > 0 ? ", after " + Fmt.Time(sg.ReachT - sg.T0) : ""), Icons.Get(Ico.Threat), Threat);
+                t.Note = ThreatNote(D);
                 ShowTip(t, Hot(tl) ? tl : new Rect(mouse.x, rib.y, 1, 1));
             }
 

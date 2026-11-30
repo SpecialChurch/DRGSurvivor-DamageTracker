@@ -187,7 +187,7 @@ namespace DamageTracker
                 Chips[nChips++] = new Chip { Icon = Ico.Crit, Tint = Color.white, Text = Fmt.Pct(run.Crits * 100.0 / run.Rolls), Id = 0 };
                 Chips[nChips++] = new Chip { Icon = Ico.SuperCrit, Tint = Txt.Value, Text = Fmt.Pct(run.Supers * 100.0 / run.Rolls), Id = 1 };
             }
-            Chips[nChips++] = new Chip { Icon = Ico.Threat, Tint = new Color(1f, 0.42f, 0.22f), Text = run.MaxThreat.ToString(), Id = 2 };
+            Chips[nChips++] = new Chip { Icon = Ico.Threat, Tint = new Color(1f, 0.42f, 0.22f), Text = Tracker.CurThreat.ToString(), Id = 2 };
             if (Tracker.Depth >= 0) Chips[nChips++] = new Chip { Icon = Ico.Depth, Tint = Gfx.Amber, Text = "Depth " + (Tracker.Depth + 1), Id = 3 };
             BuildStatus(run);
         }
@@ -402,7 +402,11 @@ namespace DamageTracker
                         if (run != null && run.Rolls > 0) t.Note = "The base chance the game rolled with averages " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ", so this shows whether your crits are running hot or cold.";
                         break;
                     case 1: t.Title = "Super crit rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = "Crits past 100% chance"; t.Note = "Once crit chance passes 100%, a crit can roll again into a super crit for extra damage."; break;
-                    case 2: t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "Highest threat this run"; t.Note = "Threat rises late in a run and makes enemies tougher."; break;
+                    case 2:
+                        t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "Threat right now, read from the game";
+                        if (run != null) t.Row(run.MaxThreat.ToString(), "highest this run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
+                        t.Note = "Threat makes enemies tougher as it rises. How it resets depends on the mission type; the review shows it per depth.";
+                        break;
                     default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "The depth you are on"; t.Note = "The review splits the run by depth, so you can see which one carried it."; break;
                 }
                 return t;

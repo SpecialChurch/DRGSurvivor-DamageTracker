@@ -19,7 +19,13 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Actual effective rate for crits and super crits are counted per weapon.
 - Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which.
 - Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
-- A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies. The one exception: when the game's own per weapon count is higher than what the hooks placed on it (the Fist Bomb fire trail overclock, for one), the difference is taken from the unplaced pool of the status that weapon's damage type applies.
+- How a status finds its source:
+  1. Applied inside a weapon's own apply call: that weapon.
+  2. Applied inside an artifact or other hooked source that can make that status: that source.
+  3. Anything else waits until the end of the frame. The game credits every weapon's statuses through one call (`TrackStatusEffects`), whatever applied them: the weapon itself, its projectiles, drones, trails or zones. A weapon the game credited with more than the hooks placed on it in that frame takes that frame's unplaced statuses, so things the hooks can't see (Fist Bomb's fire trail, Firefly and Carrier drones) still land on the right weapon with the right status.
+  4. A second pass every refresh fills any weapon that is still short of the game's own count from the unplaced pool.
+  5. What nothing claims shows as "Other sources", the same row unclaimed damage uses. That's the environment (ice biome freezes, for one) and code the mod doesn't know yet.
+- Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, since the game doesn't credit them to a weapon either.
 - Status bars work like the damage bars: sorted by applications per second or total, as long as the source's rate against the top source (or as its share of everything applied), and split by status, each in its damage type's color. The Status settings have their own sort order, bar basis, minimum percent, rows and columns.
 - Each row starts with a chip in its damage type color with the game's icon for that type. The chips under the header show crit rate, super crit rate, threat and depth.
 - Pause the game and hover a row, a status row or a chip to see what it means and the numbers behind it.
@@ -39,6 +45,8 @@ Opens on the end screen, or with F8 from the menu. Two pages, switched with the 
 - Sources, sorted by damage, with the line style each one uses on the graph. Hover for the full breakdown, click to keep that line highlighted. The bar underneath splits every status applied in the run.
 - One graph with three views: cumulative damage, DPS and DPS by damage type. Only the four biggest sources (or the one you're hovering) get color, the rest are grey. Sources that share a damage type get dashed lines. Weapon and artifact names sit slanted above an icon lane, and events close together share one icon with a count on it. The orange ribbon under the graph is threat.
 - A card per depth with its DPS, share of the damage, damage type mix, threat and what you picked up there.
+
+Threat is shown per depth: the depth cards, the ribbon under the graph and the findings all use the highest threat in each depth, and say whether threat started over at each new depth in that run. The header shows the mission type and biome. Runs saved before 0.5.3 only kept the highest threat of the whole run, so their later depths repeat it.
 
 **Lanes** puts every source in its own lane on one shared clock, with lanes above for objectives and bosses, loadout changes, level ups and threat, and a stacked total by type at the bottom. Hovering anywhere shows every lane's value at that moment, so a spike can be traced up to whatever caused it. The header switches between DPS and share of all DPS, and between one scale for every lane and each lane scaled to its own peak.
 
@@ -130,9 +138,15 @@ Performance lines:
 - `Warm up took` (menu), `First HUD frame of the run took` and `First review frame took` show the one-off costs.
 - Every review frame is timed even with the debug log off. One over 250 ms is logged with where the time went, and one over 3 seconds closes the review so the game keeps running.
 
+Status and threat lines:
+- `Status report` at the end of a run: for every source, the game's own count against what the mod placed, any shortfall, and what was left with no source.
+- `... with no known source ... came from:` is the game's call stack for a sample of unclaimed statuses and freezes (the 1st, 10th, 100th and so on of each), so the code behind them can be found and hooked.
+- `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter.
+
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
 - Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
+- Statuses from the environment (falling icicles and frozen enemies in the ice biome, for example) show as "Other sources" until the call stacks in the log show which game code applies them.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing
