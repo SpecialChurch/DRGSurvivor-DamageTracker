@@ -30,7 +30,8 @@ namespace DamageTracker
 
     internal sealed class Icon
     {
-        public Texture2D Tex;
+        public Texture Tex;
+        public bool Raw;   // keeps the game's own colors, so it is drawn untinted
     }
 
     internal static class Icons
@@ -152,6 +153,7 @@ namespace DamageTracker
             if (i == null) return;
             var tex = i.Tex;
             if (tex == null) return;
+            if (i.Raw) tint = new Color(1f, 1f, 1f, tint.a);
             var old = GUI.color;
             if (outline)
             {
@@ -176,15 +178,40 @@ namespace DamageTracker
                 if (tex != null) { Decos[j.Deco] = tex; Plugin.L.LogInfo("HUD decoration " + (Deco)j.Deco + " = sprite " + j.Sprite.name); }
                 return;
             }
-            var t = Bake(j.Sprite, false);
-            if (t == null) { Tracker.LogOnce("nobake:" + (j.Name ?? "slot" + j.Slot), "Could not copy the icon for " + (j.Name ?? ((Ico)j.Slot).ToString())); return; }
-            var icon = new Icon { Tex = t };
-            if (j.Slot >= 0)
+            if (j.Slot < 0)
             {
-                if (j.Rank < HaveRank[j.Slot]) { Game[j.Slot] = icon; HaveRank[j.Slot] = j.Rank; }
-                Plugin.L.LogInfo("Icon " + (Ico)j.Slot + " = game sprite " + j.Sprite.name);
+                var rt = BakeOnCard(j.Sprite);
+                if (rt == null) { Tracker.LogOnce("nobake:" + j.Name, "Could not copy the icon for " + j.Name); return; }
+                Named[j.Name] = new Icon { Tex = rt, Raw = true };
+                return;
             }
-            else Named[j.Name] = icon;
+            var t = Bake(j.Sprite, false);
+            if (t == null) { Tracker.LogOnce("nobake:slot" + j.Slot, "Could not copy the icon for " + (Ico)j.Slot); return; }
+            if (j.Rank < HaveRank[j.Slot]) { Game[j.Slot] = new Icon { Tex = t }; HaveRank[j.Slot] = j.Rank; }
+            Plugin.L.LogInfo("Icon " + (Ico)j.Slot + " = game sprite " + j.Sprite.name);
+        }
+
+        // A weapon or artifact icon, picked up during a run. It is copied on the graphics card only, into a render texture
+        // the mod keeps, and stays in the game's colors. Reading the pixels back to make a grey copy, as Bake does, waits for
+        // the card to catch up: that showed in 0.5.1 as a 20 to 25 ms hitch every time a weapon or artifact was picked up.
+        private static Texture BakeOnCard(Sprite sp)
+        {
+            if (sp == null) return null;
+            var tex = sp.texture;
+            if (tex == null) return null;
+            float tw = tex.width, th = tex.height;
+            var tr = SpriteRect(sp, tw, th);
+            int w = Mathf.RoundToInt(tr.width), h = Mathf.RoundToInt(tr.height);
+            if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null;
+            var prev = RenderTexture.active;
+            // Never released, so it stays this mod's texture and not part of Unity's temporary pool.
+            var rt = RenderTexture.GetTemporary(new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 0, 1, RenderTextureReadWrite.Default));
+            try { Graphics.Blit(tex, rt, new Vector2(tr.width / tw, tr.height / th), new Vector2(tr.x / tw, tr.y / th)); }
+            finally { RenderTexture.active = prev; }
+            rt.filterMode = FilterMode.Bilinear;
+            rt.wrapMode = TextureWrapMode.Clamp;
+            IL2CPP.il2cpp_gchandle_new(rt.Pointer, false);
+            return rt;
         }
 
         // Copies the sprite's pixels into a texture this mod owns. Icons are turned grey by brightness, which keeps the

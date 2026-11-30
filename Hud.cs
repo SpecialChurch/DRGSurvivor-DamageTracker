@@ -2,9 +2,14 @@
 // In run HUD, styled to sit with the game's own HUD: its soft dark fade, its hazard bracket, its amber and its fonts.
 // Rows are rebuilt four times a second; every frame only draws cached strings. While the game is paused the rows and
 // header chips answer the mouse with tooltips, so the icons can be learned without a manual.
+//
+// Damage and status work the same way: a chip with the damage type icon on the left, a bar that is as long as the
+// source's DPS (or rate of status applications) against the top source, split by damage type or status, and the
+// numbers on the right.
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 using EGameState = GameController.EGameState;
 
@@ -15,15 +20,24 @@ namespace DamageTracker
         private struct Row
         {
             public string Name, Total, Dps, Pct, Crit;
-            public float Fill, NameW;
+            public float Fill;
             public Color Col;
-            public int Type, Marks;
+            public int Type;
             public double[] Mix;
             public Icon Chip;
             public SourceRec Src;
         }
 
-        private struct StatRow { public string Name, Stacks, Rate; public float[] Seg; public Color Col; public Icon Chip; public SourceRec Src; }
+        private struct StatRow
+        {
+            public string Name, Stacks, Rate, Pct;
+            public float Fill;
+            public Color Col;
+            public int Type;
+            public double[] Mix;
+            public Icon Chip;
+            public SourceRec Src;
+        }
 
         private struct Chip { public Ico Icon; public Color Tint; public string Text; public int Id; }
 
@@ -35,7 +49,7 @@ namespace DamageTracker
         private static int nRows, nStat, nChips;
         private static string sub = "";
         private static float nextBuild;
-        private static Run tipRun;
+        private static Run tipRun, drawnRun;
 
         public static void OnGUI()
         {
@@ -43,7 +57,7 @@ namespace DamageTracker
             if (Event.current.type != EventType.Repaint) return;
             bool paused = Time.timeScale <= 0f;
             if (Settings.HideWhenPaused.Value && paused) return;
-            long t = Perf.T();
+            long t = Perf.T(), first = drawnRun != Tracker.Run ? Stopwatch.GetTimestamp() : 0;
             if (Time.unscaledTime >= nextBuild)
             {
                 nextBuild = Time.unscaledTime + 0.25f;
@@ -53,10 +67,66 @@ namespace DamageTracker
             }
             Draw(paused);
             Perf.Add(Sec.HudDraw, t);
+            if (first != 0)
+            {
+                drawnRun = Tracker.Run;
+                if (Settings.DebugLog.Value) Plugin.L.LogInfo("First HUD frame of the run took " + ((Stopwatch.GetTimestamp() - first) * Perf.Ms).ToString("0.0") + " ms");
+            }
         }
 
-        // Builds the text styles ahead of the first run, in the menu and not at run start.
-        public static void Warm() { if (Styles.Dirty()) Styles.Build(); }
+        // Builds the text styles and draws every piece once off screen while in the menu, so the first frame of a run does
+        // not pay for first use. In 0.5.1 that first frame took 1.9 seconds. The log line says where the time went.
+        private static readonly double[] WarmMix = { 1, 1, 1, 1, 1, 1 };
+        private static readonly Vector2[] WarmPts = { new Vector2(-4000f, -4000f), new Vector2(-3900f, -3950f), new Vector2(-3800f, -3990f) };
+
+        public static void Warm()
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            if (Styles.Dirty()) Styles.Build();
+            long t1 = Stopwatch.GetTimestamp();
+
+            var r = new Rect(-4000f, -4000f, 240f, 24f);
+            Gfx.Fill(r, Color.black);
+            Gfx.AmberBar(r, 8f);
+            Gfx.NotchRim(r, 8f, Gfx.Amber);
+            Gfx.TypedBar(r, WarmMix, 0, Color.white, 0.8f);
+            Gfx.Disc(r.center, 4f, Color.white);
+            var fade = Icons.DecoTex(Deco.Fade);
+            if (fade != null) Gfx.Tex(r, fade, Color.black);
+            Bracket(r.x, r.y, r.height);
+            long t2 = Stopwatch.GetTimestamp();
+
+            const string sample = "Warm up 0123456789 %.,";
+            Styles.Draw(r, sample, Styles.Body, Styles.BodyD);
+            Styles.Draw(r, sample, Styles.Num, Styles.NumD);
+            Styles.Draw(r, sample, Styles.Head, Styles.HeadD);
+            Styles.Draw(r, sample, Styles.ColL, Styles.ColLD);
+            Styles.Draw(r, sample, Styles.ColR, Styles.ColRD);
+            Styles.Draw(r, sample, Styles.Small, Styles.SmallD);
+            TextStyles.Lbl(r, sample, Styles.HeadK);
+            TextStyles.Lbl(r, sample, Styles.NumK);
+            Txt.Width(sample, Txt.Body, 14);
+            Txt.Draw(r, sample, Txt.Head, 14, Color.white);
+            long t3 = Stopwatch.GetTimestamp();
+
+            for (int i = 0; i < (int)Ico.Count; i++) Icons.Draw(r, Icons.Get((Ico)i), Color.white, true);
+            long t4 = Stopwatch.GetTimestamp();
+
+            Gfx.Lines(WarmPts, 3, Color.white, 2f, 4f, 3f);
+            Gfx.Area(WarmPts, 3, -3900f, Color.white);
+            long t5 = Stopwatch.GetTimestamp();
+
+            var tip = new TipData { Title = "Warm up", Sub = sample, Note = sample, Icon = Icons.Get(Ico.Info) };
+            tip.Row("1", "warm up", Icons.Get(Ico.Dps));
+            TipBox.Draw(tip, r, new Rect(-6000f, -6000f, 3000f, 3000f), 1f);
+            long t6 = Stopwatch.GetTimestamp();
+
+            if (Settings.DebugLog.Value)
+                Plugin.L.LogInfo("Warm up took " + ((t6 - t0) * Perf.Ms).ToString("0.0") + " ms (styles " + ((t1 - t0) * Perf.Ms).ToString("0.0") +
+                    ", shapes " + ((t2 - t1) * Perf.Ms).ToString("0.0") + ", text " + ((t3 - t2) * Perf.Ms).ToString("0.0") +
+                    ", icons " + ((t4 - t3) * Perf.Ms).ToString("0.0") + ", lines " + ((t5 - t4) * Perf.Ms).ToString("0.0") +
+                    ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + ")");
+        }
 
         // The chip on the left of a row: the damage type's icon, or the melee, hazard or untracked symbol.
         public static Icon ChipIcon(SourceRec s)
@@ -101,13 +171,9 @@ namespace DamageTracker
                 double pct = total > 0 ? s.Total / total * 100 : 0;
                 var mix = Rows[i].Mix ?? new double[6];
                 Array.Copy(s.Dmg, mix, 6);
-                int marks = s.Kind == Kind.Dot ? 1 : 0;
-                for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) marks |= 1 << k;
-                string name = s.Name;
-                float nameW = Rows[i].Src == s && Rows[i].Name == name ? Rows[i].NameW : Txt.Width(name, Txt.Body, Settings.BodySize.Value);
                 Rows[i] = new Row
                 {
-                    Mix = mix, Name = name, NameW = nameW, Col = ChipColor(s), Type = s.Type, Chip = ChipIcon(s), Src = s, Marks = marks,
+                    Mix = mix, Name = s.Name, Col = ChipColor(s), Type = s.Type, Chip = ChipIcon(s), Src = s,
                     Total = Fmt.Num(s.Total), Dps = Fmt.Num(s.Dps), Pct = Fmt.Pct(pct),
                     Fill = share ? (float)(pct / 100) : top > 0 ? (float)(v / top) : 0,
                     Crit = s.Kind == Kind.Weapon && s.Hits > 0 ? Fmt.Pct(s.Crits * 100.0 / s.Hits) : ""
@@ -126,26 +192,48 @@ namespace DamageTracker
             BuildStatus(run);
         }
 
+        // Same rules as the damage bars: sorted by rate or total, small sources left out, bar length against the top
+        // source or as a share of everything applied. The bar is split by status, each in its damage type's color.
         private static void BuildStatus(Run run)
         {
             nStat = 0;
             if (!Settings.ShowStatus.Value) return;
             var list = StatList;
             list.Clear();
-            foreach (var s in run.Sources) if (s.Stacks > 0) list.Add(s);
-            list.Sort((a, b) => b.StackRate.CompareTo(a.StackRate));
+            double all = 0;
+            foreach (var s in run.Sources) if (s.Stacks > 0) all += s.Stacks;
+            if (all <= 0) return;
+            bool byRate = Settings.StatusSortBy.Value != "Total";
+            float min = Settings.StatusMinPercent.Value;
+            foreach (var s in run.Sources)
+            {
+                if (s.Stacks <= 0 || s.Stacks / all * 100 < min) continue;
+                double key = byRate ? s.StackRate : s.Stacks;
+                int i = list.Count;
+                list.Add(s);
+                while (i > 0 && (byRate ? list[i - 1].StackRate : list[i - 1].Stacks) < key) { list[i] = list[i - 1]; i--; }
+                list[i] = s;
+            }
             nStat = Mathf.Min(list.Count, Mathf.Min(Settings.StatusRows.Value, SRows.Length));
+            double top = nStat > 0 ? (byRate ? list[0].StackRate : list[0].Stacks) : 0;
+            bool share = Settings.StatusBarBasis.Value == "Share of total";
             for (int i = 0; i < nStat; i++)
             {
                 var s = list[i];
-                // The bar is split by the statuses we could type. Grey only when none of its applications could be typed.
-                double known = 0;
-                for (int k = 1; k < Names.StatusEnd; k++) known += s.Status[k];
-                var seg = SRows[i].Seg ?? new float[7];
-                Array.Clear(seg, 0, 7);
-                if (known > 0) for (int k = 1; k < Names.StatusEnd; k++) seg[k] = (float)(s.Status[k] / known);
-                else seg[0] = 1f;
-                SRows[i] = new StatRow { Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Seg = seg, Col = ChipColor(s), Chip = ChipIcon(s), Src = s };
+                var mix = SRows[i].Mix ?? new double[6];
+                Array.Clear(mix, 0, 6);
+                for (int k = 1; k < Names.StatusEnd; k++)
+                {
+                    int ty = Names.StatusType[k];
+                    if (ty >= 0) mix[ty] += s.Status[k];
+                }
+                double pct = s.Stacks / all * 100, v = byRate ? s.StackRate : s.Stacks;
+                SRows[i] = new StatRow
+                {
+                    Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Pct = Fmt.Pct(pct),
+                    Fill = share ? (float)(pct / 100) : top > 0 ? (float)(v / top) : 0,
+                    Mix = mix, Type = s.Type, Col = ChipColor(s), Chip = ChipIcon(s), Src = s
+                };
             }
         }
 
@@ -155,7 +243,7 @@ namespace DamageTracker
             float sc = Settings.Scale.Value;
             float w = Settings.PanelWidth.Value, bh = Settings.BarHeight.Value, gap = Settings.RowGap.Value;
             float hh = Settings.HeaderSize.Value + 10, ch = Settings.NumberSize.Value * 0.8f + 8, kh = Mathf.Max(18f, Settings.NumberSize.Value + 4);
-            bool head = Settings.ShowHeader.Value, chips = Settings.ShowSummary.Value && nChips > 0;
+            bool head = Settings.ShowHeader.Value, chips = Settings.ShowSummary.Value && nChips > 0, sHead = Settings.ShowStatusHeader.Value;
             float x = Mathf.Min(Screen.width * Settings.AnchorX.Value / sc, Screen.width / sc - w);
             float y = Screen.height * Settings.AnchorY.Value / sc;
             float n = Mathf.Round(hh * 0.42f);
@@ -166,7 +254,7 @@ namespace DamageTracker
 
             float sh = Mathf.Round(hh * 0.8f);
             float h = hh + (chips ? kh + 8 : 4) + (head ? ch : 0) + nRows * (bh + gap) + 4;
-            if (nStat > 0) h += 6 + sh + 4 + nStat * (bh + gap) + 2;
+            if (nStat > 0) h += 6 + sh + 4 + (sHead ? ch : 0) + nStat * (bh + gap) + 2;
             if (paused) h += 20;
 
             // the game's HUD fade behind everything under the header, or a flat dark fill until the sprite is found
@@ -203,6 +291,8 @@ namespace DamageTracker
 
             float cTotal = Settings.ShowTotal.Value ? 70 : 0, cDps = Settings.ShowDps.Value ? 62 : 0;
             float cPct = Settings.ShowPercent.Value ? 44 : 0, cCrit = Settings.ShowCrit.Value ? 50 : 0;
+            bool icons = Settings.ShowIcons.Value;
+            float chipW = icons ? bh : 0;
             if (head)
             {
                 float right = x + w - 4;
@@ -210,12 +300,10 @@ namespace DamageTracker
                 if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, ch), "Share", st.ColR, st.ColRD); right -= cPct; }
                 if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, ch), "Total", st.ColR, st.ColRD); right -= cTotal; }
                 if (cDps > 0) { st.Draw(new Rect(right - cDps, y, cDps, ch), "DPS", st.ColR, st.ColRD); right -= cDps; }
-                st.Draw(new Rect(x + bh + 6, y, right - x - bh - 8, ch), "Source", st.ColL, st.ColLD);
+                st.Draw(new Rect(x + chipW + 6, y, right - x - chipW - 8, ch), "Source", st.ColL, st.ColLD);
                 y += ch;
             }
 
-            bool icons = Settings.ShowIcons.Value;
-            float chipW = icons ? bh : 0;
             for (int i = 0; i < nRows; i++)
             {
                 var r = Rows[i];
@@ -233,21 +321,7 @@ namespace DamageTracker
                 if (cPct > 0) { st.Draw(new Rect(right - cPct, y, cPct, bh), r.Pct, st.Num, st.NumD); right -= cPct; }
                 if (cTotal > 0) { st.Draw(new Rect(right - cTotal, y, cTotal, bh), r.Total, st.Num, st.NumD); right -= cTotal; }
                 if (cDps > 0) { st.Draw(new Rect(right - cDps, y, cDps, bh), r.Dps, st.Num, st.NumD); right -= cDps; }
-                float nx = x + chipW + 6, room = right - nx - 4;
-                st.Draw(new Rect(nx, y, room, bh), r.Name, st.Body, st.BodyD);
-                if (r.Marks != 0 && icons)
-                {
-                    // small marks after the name: the clock for damage over time, then each status this source applies
-                    float mx = nx + Mathf.Min(r.NameW, room) + 5, ms = Mathf.Round(bh * 0.55f);
-                    for (int k = 0; k < Names.StatusEnd && mx + ms < right; k++)
-                    {
-                        if ((r.Marks & (1 << k)) == 0) continue;
-                        var ic = k == 0 ? Icons.Get(Ico.Dot) : Icons.Status(k);
-                        var tint = k == 0 ? Txt.Main : Names.StatusColor[k];
-                        Icons.Draw(new Rect(mx, y + (bh - ms) / 2, ms, ms), ic, tint, true);
-                        mx += ms + 3;
-                    }
-                }
+                st.Draw(new Rect(x + chipW + 6, y, right - x - chipW - 10, bh), r.Name, st.Body, st.BodyD);
                 if (hot) { tipKind = 1; tipId = i; tipAnchor = rowRect; }
                 y += bh + gap;
             }
@@ -260,38 +334,36 @@ namespace DamageTracker
                 Gfx.NotchFill(hr, n * 0.7f, new Color(Gfx.Amber.r, Gfx.Amber.g, Gfx.Amber.b, 0.12f));
                 Gfx.NotchRim(hr, n * 0.7f, new Color(Gfx.Amber.r, Gfx.Amber.g, Gfx.Amber.b, 0.65f));
                 st.Draw(new Rect(x + n * 0.7f + 4, y, w * 0.5f, sh), "Status", st.Head, st.HeadD);
-                st.Draw(new Rect(x + w * 0.4f, y, w * 0.6f - 6, sh), Settings.ShowStatusRate.Value ? "per second" : "applied", st.ColR, st.ColRD);
                 y += sh + 4;
-                float sRate = Settings.ShowStatusRate.Value ? 58 : 0, sTotal = Settings.ShowStatusTotal.Value ? 66 : 0;
-                bool sIcons = Settings.ShowStatusIcons.Value;
-                float schip = sIcons ? bh : 0;
+
+                float sRate = Settings.ShowStatusRate.Value ? 58 : 0, sTotal = Settings.ShowStatusTotal.Value ? 66 : 0, sPct = Settings.ShowStatusPercent.Value ? 44 : 0;
+                float schip = Settings.ShowStatusIcons.Value ? bh : 0;
+                if (sHead)
+                {
+                    float right = x + w - 4;
+                    if (sPct > 0) { st.Draw(new Rect(right - sPct, y, sPct, ch), "Share", st.ColR, st.ColRD); right -= sPct; }
+                    if (sTotal > 0) { st.Draw(new Rect(right - sTotal, y, sTotal, ch), "Total", st.ColR, st.ColRD); right -= sTotal; }
+                    if (sRate > 0) { st.Draw(new Rect(right - sRate, y, sRate, ch), "APS", st.ColR, st.ColRD); right -= sRate; }
+                    st.Draw(new Rect(x + schip + 6, y, right - x - schip - 8, ch), "Source", st.ColL, st.ColLD);
+                    y += ch;
+                }
                 for (int i = 0; i < nStat; i++)
                 {
                     var r = SRows[i];
                     var rowRect = new Rect(x, y, w, bh);
                     bool hot = paused && rowRect.Contains(mouse);
                     Gfx.Fill(new Rect(x + schip, y, w - schip, bh), new Color(0f, 0f, 0f, hot ? 0.45f : 0.25f));
-                    if (sIcons)
+                    Gfx.TypedBar(new Rect(x + schip, y, (w - schip) * Mathf.Clamp01(r.Fill), bh), r.Mix, r.Type, r.Col, 0.8f);
+                    if (schip > 0)
                     {
                         Gfx.Fill(new Rect(x, y, bh, bh), r.Col);
                         Icons.Draw(new Rect(x + 3, y + 3, bh - 6, bh - 6), r.Chip, Gfx.Ink, false);
                     }
-                    float rr = x + w - 4;
-                    if (sTotal > 0) { st.Draw(new Rect(rr - sTotal, y, sTotal, bh), r.Stacks, st.Num, st.NumD); rr -= sTotal; }
-                    if (sRate > 0) { st.Draw(new Rect(rr - sRate, y, sRate, bh), r.Rate, st.Num, st.NumD); rr -= sRate; }
-                    float nameW = Mathf.Round(w * 0.36f), sx = x + schip + 6;
-                    st.Draw(new Rect(sx, y, nameW, bh), r.Name, st.Body, st.BodyD);
-                    float bx = sx + nameW + 4, bw = rr - bx - 6, segH = Mathf.Round(bh * 0.62f), by = y + (bh - segH) / 2;
-                    for (int k = 0; k < 7 && bw > 4; k++)
-                    {
-                        float sw = bw * r.Seg[k];
-                        if (sw < 1f) continue;
-                        var seg = new Rect(bx, by, sw - 2, segH);
-                        int type = Names.StatusType[k];
-                        if (type >= 0) Gfx.Fill(seg, Names.DamageColor[type]); else Gfx.Fill(seg, new Color(0.5f, 0.5f, 0.5f, 0.6f));
-                        if (k > 0 && sw >= segH + 4) Icons.Draw(new Rect(bx + (sw - 2 - segH * 0.8f) / 2, by + segH * 0.1f, segH * 0.8f, segH * 0.8f), Icons.Status(k), Gfx.Ink, false);
-                        bx += sw;
-                    }
+                    float right = x + w - 4;
+                    if (sPct > 0) { st.Draw(new Rect(right - sPct, y, sPct, bh), r.Pct, st.Num, st.NumD); right -= sPct; }
+                    if (sTotal > 0) { st.Draw(new Rect(right - sTotal, y, sTotal, bh), r.Stacks, st.Num, st.NumD); right -= sTotal; }
+                    if (sRate > 0) { st.Draw(new Rect(right - sRate, y, sRate, bh), r.Rate, st.Num, st.NumD); right -= sRate; }
+                    st.Draw(new Rect(x + schip + 6, y, right - x - schip - 10, bh), r.Name, st.Body, st.BodyD);
                     if (hot) { tipKind = 2; tipId = i; tipAnchor = rowRect; }
                     y += bh + gap;
                 }
@@ -320,9 +392,9 @@ namespace DamageTracker
         private static TipData MakeTip(int kind, int id)
         {
             var t = new TipData();
+            var run = tipRun;
             if (kind == 0)
             {
-                var run = tipRun;
                 switch (id)
                 {
                     case 0:
@@ -341,21 +413,22 @@ namespace DamageTracker
                 var s = r.Src;
                 t.Title = s.Name; t.Icon = r.Chip; t.IconTint = r.Col; t.Accent = r.Col;
                 t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + KindName(s.Kind);
-                var run = tipRun;
                 t.Row(Fmt.Num(s.Total), "total, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
                 t.Row(Fmt.Num(s.Dps), "DPS on average", Icons.Get(Ico.Dps), Txt.Value);
                 if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "crit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
                 for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
-                t.Note = s.Kind == Kind.Dot
-                    ? "The clock mark means damage over time: ticks of a status, grouped by damage type. The status counts on each weapon show who applied them."
-                    : r.Marks != 0 ? "The small icons after the name are the statuses it applies." : null;
+                if (s.Kind == Kind.Dot) t.Note = "Damage over time: the ticks of a status, grouped by damage type. The status panel shows who applied them.";
                 return t;
             }
             var sr = SRows[id];
-            t.Title = sr.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = sr.Stacks + " status applications";
-            for (int k = 1; k < Names.StatusEnd; k++) if (sr.Src.Status[k] > 0) t.Row(Fmt.Num(sr.Src.Status[k]), Names.Status[k], Icons.Status(k), Names.StatusColor[k]);
-            if (sr.Src.Frozen > 0) t.Row(Fmt.Num(sr.Src.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
-            t.Note = "The bar splits by status. Each status uses its damage type's color and icon.";
+            var src = sr.Src;
+            bool byRate = Settings.StatusSortBy.Value != "Total";
+            t.Title = src.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = "Status applications  ·  " + KindName(src.Kind);
+            t.Row(sr.Rate, "applications per second on average", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(sr.Stacks, "applied in total, " + sr.Pct + " of all", Icons.Get(Ico.Dps), Txt.Value);
+            for (int k = 1; k < Names.StatusEnd; k++) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), Names.Status[k], Icons.Status(k), Names.StatusColor[k]);
+            if (src.Frozen > 0) t.Row(Fmt.Num(src.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
+            t.Note = "Bar length follows " + (byRate ? "applications per second" : "total applications") + ". Its colors split it by status, each in its damage type's color.";
             return t;
         }
 

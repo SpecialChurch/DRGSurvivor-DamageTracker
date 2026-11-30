@@ -6,7 +6,7 @@ The game itself already tracks DPS and damage values for weapons, but does not o
 
 There is also a two page review at the end of the run, because I like data and it looks sick.
 
-It borrows the game's own look where it can: its damage type and HUD icons, its fonts (Rift Soft Bold and Acumin Pro Condensed), the dark fade behind its HUD and the hazard stripe bracket. Icons the game doesn't have are drawn in the same flat white style so they sit next to the real ones.
+It borrows the game's own look where it can: its damage type and HUD icons, its fonts (Rift Soft Bold and Acumin Pro Condensed), the dark fade behind its HUD and the hazard stripe bracket. Icons the game doesn't have are drawn in the same flat white style so they sit next to the real ones. The fonts only work once the game has them loaded as plain fonts, which hasn't happened in testing yet, so text is still Unity's default for now (see Fonts).
 
 _Built for BepInEx 6 (IL2CPP) and installed through r2modman.
 Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/p/tobipolar/ModMenu/) by tobipolar_
@@ -17,10 +17,11 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Calculations all match how the game calculates existing damage tracking, so DPS and Damage Total values in-game and on the mod should always match.
 - Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
 - Actual effective rate for crits and super crits are counted per weapon.
-- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which. Status bars are split by status the same way.
+- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which.
 - Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
-- A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies.
-- Each row starts with a chip in its damage type color with the game's icon for that type. Small icons after the name show damage over time and the statuses that source applies. The chips under the header show crit rate, super crit rate, threat and depth.
+- A status is only credited to a source when the game code that applied it is known. Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, so a weapon can't pick up a status it never applies. The one exception: when the game's own per weapon count is higher than what the hooks placed on it (the Fist Bomb fire trail overclock, for one), the difference is taken from the unplaced pool of the status that weapon's damage type applies.
+- Status bars work like the damage bars: sorted by applications per second or total, as long as the source's rate against the top source (or as its share of everything applied), and split by status, each in its damage type's color. The Status settings have their own sort order, bar basis, minimum percent, rows and columns.
+- Each row starts with a chip in its damage type color with the game's icon for that type. The chips under the header show crit rate, super crit rate, threat and depth.
 - Pause the game and hover a row, a status row or a chip to see what it means and the numbers behind it.
 
 ### How Non-Native Damage Tracking Is Sourced
@@ -83,7 +84,7 @@ Grab `ErrorLog.log` too if the game crashed.
 Grouped into General, Layout, Columns, Text, Status and History. They show up in ModMenu, or in the mod's file in the profile's `BepInEx\config` folder. The review key defaults to F8 and works from the menu or the end screen.
 
 ## Fonts
-The game can't load font files at runtime, so bundling fonts didn't work (tried up to 0.3.9). Since 0.5.0 the mod borrows the game's own Rift Soft Bold and Acumin Pro Condensed once the game has loaded them, and falls back to Unity's default font until then. `UseGameFonts` in the Text settings turns it off. The log says `Using the game font ...` when it finds them.
+The game can't load font files at runtime, so bundling fonts didn't work (tried up to 0.3.9). Since 0.5.0 the mod tries to borrow the game's own Rift Soft Bold and Acumin Pro Condensed, and falls back to Unity's default font until it finds them. `UseGameFonts` in the Text settings turns it off. In 0.5.1 they were never found: the game draws its text with TextMeshPro, and the plain fonts weren't loaded during the two minutes the search ran. Since 0.5.2 it searches in the menu, the run and the end screen, also checks the source font behind each TextMeshPro font asset, and logs what it saw (`Fonts loaded in ...` and `TextMeshPro font assets in ...`). The log says `Using the game font ...` when it finds one.
 
 ## Stripped Engine Methods
 IL2CPP drops engine C# methods the game itself never calls, and BepInEx's generated interop only lists what's left. Game 1.2.4p (Unity 6000.4.7f1, Nov 2026) lost several the mod used, so 0.5.0 failed with `MissingMethodException` on every install that had updated. Since 0.5.1 the mod calls only methods that still exist in the bindings. Two kinds of stripped method get stand-ins in `Stripped.cs`:
@@ -118,10 +119,16 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
 - Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon: whatever the weapon's total grew by since the last refresh (four times a second) goes to the type it has right then. The debug log compares that against the game's per type totals (`typeCheck`).
 - Enemies frozen are counted when an enemy goes from not frozen to frozen, watched in three places in the game's status code, with a short per-enemy window so one freeze isn't counted twice.
-- Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They're looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it doesn't hitch. Each one found is logged as `Icon X = game sprite Y`.
+- Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They're looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it doesn't hitch. Each one found is logged as `Icon X = game sprite Y`. Weapon and artifact icons picked up during a run are copied on the graphics card only, since reading them back stalled the frame for 20 to 25 ms.
 
 ## Debug Log
 On by default for now. It writes a calibration line every 30 seconds of a run and a line the first time each hook fires, so the stuff that needs a specific item to test can be confirmed later. If something looks off, send the whole `LogOutput.log` and the run files.
+
+Performance lines:
+- `FRAME` is any frame over 50 ms in a run or on the end screen: how much of it was the mod, how many of the mod's hooks ran in it, and whether the game's garbage collector ran (`game GC freed N MB`). A hitch with low mod time, few hooks and a game GC is the game's own.
+- The `Perf` line every 30 seconds ends with a hitch count for that stretch: how many had a game GC, how many were at least a quarter the mod's, and the most hooks seen in one frame.
+- `Warm up took` (menu), `First HUD frame of the run took` and `First review frame took` show the one-off costs.
+- Every review frame is timed even with the debug log off. One over 250 ms is logged with where the time went, and one over 3 seconds closes the review so the game keeps running.
 
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.

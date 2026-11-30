@@ -94,23 +94,36 @@ namespace DamageTracker
             NotchFill(new Rect(r.x, r.y, r.width, h2), n, top);
         }
 
-        private static readonly float[] GradientParts = { 0.85f, 0.60f, 0.35f };
+        private static readonly Texture2D[] GradTex = new Texture2D[6];
 
-        // Vertical gradient in the game's report colors: top color fading to the bottom color. The bottom color
-        // fills the whole bar and a few translucent layers of the top color, each shorter than the last, are laid
-        // over it. The layers overlap, so there are no seams between them at any scale.
-        public static void Gradient(Rect r, int type, float alpha)
+        // Vertical gradient in the game's report colors, top color fading to the bottom color. Baked once per damage type
+        // into a small texture, so a bar is one draw instead of four. The steps match the layered look of earlier versions:
+        // the bottom color with up to three layers of the top color at 30% over the upper parts of the bar.
+        private static Texture2D GradientTex(int type)
         {
+            if (GradTex[type] != null) return GradTex[type];
             Color bottom = Names.DamageColor[type], top = Names.DamageTop[type];
-            var old = GUI.color;
-            bottom.a = alpha;
-            GUI.color = bottom;
-            Tex(r, Texture2D.whiteTexture);
-            top.a = alpha * 0.30f;
-            GUI.color = top;
-            for (int i = 0; i < GradientParts.Length; i++) Tex(new Rect(r.x, r.y, r.width, r.height * GradientParts[i]), Texture2D.whiteTexture);
-            GUI.color = old;
+            const int h = 32;
+            var px = new Color32[h];
+            for (int y = 0; y < h; y++)
+            {
+                float f = 1f - (y + 0.5f) / h; // 0 at the top of the bar
+                int layers = (f < 0.35f ? 1 : 0) + (f < 0.60f ? 1 : 0) + (f < 0.85f ? 1 : 0);
+                var c = bottom;
+                for (int l = 0; l < layers; l++) c = new Color(c.r + (top.r - c.r) * 0.3f, c.g + (top.g - c.g) * 0.3f, c.b + (top.b - c.b) * 0.3f, 1f);
+                px[y] = new Color32((byte)(Mathf.Clamp01(c.r) * 255f), (byte)(Mathf.Clamp01(c.g) * 255f), (byte)(Mathf.Clamp01(c.b) * 255f), 255);
+            }
+            var t = new Texture2D(1, h, TextureFormat.RGBA32, false);
+            t.SetPixels32(px);
+            t.Apply();
+            t.filterMode = FilterMode.Point;
+            t.wrapMode = TextureWrapMode.Clamp;
+            t.hideFlags = HideFlags.HideAndDontSave;
+            IL2CPP.il2cpp_gchandle_new(t.Pointer, false);
+            return GradTex[type] = t;
         }
+
+        public static void Gradient(Rect r, int type, float alpha) => Tex(r, GradientTex(type), new Color(1f, 1f, 1f, alpha));
 
         // A bar colored by what the damage was made of: one segment per damage type, as wide as that type's share.
         // dmg holds the damage per type. With nothing recorded the bar is a single color from the fallback type.
@@ -251,20 +264,30 @@ namespace DamageTracker
                 for (int i = 1; i < n; i++) { if (gl) GlSegment(p[i - 1], p[i], c, w); else Line(p[i - 1], p[i], c, w); }
                 return;
             }
-            float cycle = on + off, phase = 0f;
+            // The place in the dash pattern is kept between 0 and one cycle, in doubles, and every step either moves along
+            // the segment or flips between dash and gap. 0.5.1 kept a running float total instead: late in a long line it
+            // stopped advancing on rounding, drew millions of slivers, and froze the game for minutes on the end screen.
+            double cycle = on + off, ph = 0;
             for (int i = 1; i < n; i++)
             {
                 Vector2 a = p[i - 1], b = p[i];
-                float len = (b - a).magnitude;
-                if (len < 0.001f) continue;
-                var dir = (b - a) / len;
-                float s = 0f;
-                while (s < len - 0.001f)
+                double len = (b - a).magnitude;
+                if (len < 0.001) continue;
+                var dir = (b - a) / (float)len;
+                double s = 0;
+                for (int guard = 0; s < len && guard < 4096; guard++)
                 {
-                    float into = phase % cycle;
-                    float e = into < on ? Mathf.Min(len, s + on - into) : Mathf.Min(len, s + cycle - into);
-                    if (into < on) { if (gl) GlSegment(a + dir * s, a + dir * e, c, w); else Line(a + dir * s, a + dir * e, c, w); }
-                    phase += e - s;
+                    bool dash = ph < on;
+                    double step = (dash ? on : cycle) - ph;
+                    if (step < 0.01) { ph = dash ? on : 0; continue; }
+                    double e = Math.Min(len, s + step);
+                    if (dash)
+                    {
+                        Vector2 pa = a + dir * (float)s, pb = a + dir * (float)e;
+                        if (gl) GlSegment(pa, pb, c, w); else Line(pa, pb, c, w);
+                    }
+                    ph += e - s;
+                    if (ph >= cycle - 0.01) ph = 0;
                     s = e;
                 }
             }
@@ -447,7 +470,18 @@ namespace DamageTracker
         {
             if (string.IsNullOrEmpty(text)) return;
             long t0 = Perf.T();
-            if (Effect == 1) Lbl(new Rect(r.x + Thick, r.y + Thick, r.width, r.height), text, dark);
+            if (Effect == 1)
+            {
+                // A soft shadow centered on the letters: four faint copies around them instead of one offset down and right.
+                float t = Thick;
+                var old = GUI.contentColor;
+                GUI.contentColor = new Color(1f, 1f, 1f, 0.45f);
+                Lbl(new Rect(r.x - t, r.y - t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x + t, r.y - t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x - t, r.y + t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x + t, r.y + t, r.width, r.height), text, dark);
+                GUI.contentColor = old;
+            }
             else if (Effect == 2)
             {
                 float t = Thick;

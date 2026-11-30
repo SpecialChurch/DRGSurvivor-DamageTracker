@@ -13,6 +13,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using UnityEngine;
 using EGameState = GameController.EGameState;
@@ -117,10 +118,11 @@ namespace DamageTracker
             if (!menu) open = false;
             if (open && e.type == EventType.Repaint)
             {
-                long t = Perf.T();
+                long t = Perf.T(), w0 = Stopwatch.GetTimestamp();
                 Draw();
                 drawn = true;
                 Perf.Add(Sec.ReviewDraw, t);
+                Watch((Stopwatch.GetTimestamp() - w0) * Perf.Ms);
             }
             if (!open) drawn = false;
             Block(open && drawn); // the game's input is only taken once the review has drawn a frame without an error
@@ -162,12 +164,63 @@ namespace DamageTracker
 
         private static void Open()
         {
-            long t = Perf.T();
+            long t = Perf.T(), w0 = Stopwatch.GetTimestamp();
             runs = History.LoadAll();
             idx = 0;
             open = true;
             shown = null;
+            firstFrame = true;
+            slowFrames = 0;
             Perf.Add(Sec.ReviewOpen, t);
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Run review opened in " + ((Stopwatch.GetTimestamp() - w0) * Perf.Ms).ToString("0.0") + " ms, " + runs.Count + " runs loaded");
+        }
+
+        // Every review frame is timed, debug log or not. A slow one is logged with where its time went, and one that takes
+        // seconds closes the review, so a drawing bug can never again hold the game up on the end screen like 0.5.1 did.
+        private static readonly string[] PartNames = { "data", "header", "headline", "findings", "sources", "graph", "depths", "lanes", "tooltip" };
+        private static readonly double[] Part = new double[9];
+        private static long lapAt;
+        private static int slowFrames;
+        private static bool firstFrame;
+
+        private static void Lap(int i)
+        {
+            long now = Stopwatch.GetTimestamp();
+            Part[i] += (now - lapAt) * Perf.Ms;
+            lapAt = now;
+        }
+
+        private static string Parts()
+        {
+            var sb = new System.Text.StringBuilder(" (");
+            bool any = false;
+            for (int i = 0; i < Part.Length; i++)
+            {
+                if (Part[i] < 0.05) continue;
+                if (any) sb.Append(", ");
+                sb.Append(PartNames[i]).Append(' ').Append(Part[i].ToString("0.0"));
+                any = true;
+            }
+            return sb.Append(')').ToString();
+        }
+
+        private static void Watch(double ms)
+        {
+            if (firstFrame)
+            {
+                firstFrame = false;
+                if (Settings.DebugLog.Value) Plugin.L.LogInfo("First review frame took " + ms.ToString("0.0") + " ms" + Parts());
+            }
+            else if (ms > 250 && slowFrames < 20)
+            {
+                slowFrames++;
+                Plugin.L.LogWarning("Review frame took " + ms.ToString("0") + " ms" + Parts() + ", page " + (page == 0 ? "Briefing" : "Lanes"));
+            }
+            if (ms > 3000)
+            {
+                open = false;
+                Plugin.L.LogWarning("Closed the run review after a " + ms.ToString("0") + " ms frame so the game keeps running. Please send this log.");
+            }
         }
 
         private static bool Keys(Event e, bool menu)
@@ -664,6 +717,7 @@ namespace DamageTracker
         {
             if (sib == 0) { Gfx.Fill(new Rect(r.x, r.center.y - w / 2, r.width, w), c); return; }
             float on = sib == 1 ? 7f * u : sib == 2 ? 2f * u : 10f * u, off = sib == 1 ? 4f * u : 3f * u;
+            if (on + off < 0.5f) return;
             for (float x = r.x; x < r.xMax; x += on + off) Gfx.Fill(new Rect(x, r.center.y - w / 2, Mathf.Min(on, r.xMax - x), w), c);
         }
 
@@ -725,7 +779,10 @@ namespace DamageTracker
             spanA = spanNextA;
             spanB = spanNextB;
             spanNext = false;
+            Array.Clear(Part, 0, Part.Length);
+            lapAt = Stopwatch.GetTimestamp();
             float W = Screen.width, H = Screen.height;
+            if (W < 64f || H < 64f) return; // minimized: nothing to draw, and a zero scale would break the layout math
             u = Mathf.Min(W / 1600f, H / 900f);
             ox = Mathf.Round((W - 1600f * u) / 2);
             oy = Mathf.Round((H - 900f * u) / 2);
@@ -747,11 +804,14 @@ namespace DamageTracker
                 srcTop = laneTop = 0;
                 v0 = v1 = 0;
             }
+            Lap(0);
             if (v1 <= v0 || v1 > D.Dur + 0.01f) { v0 = 0; v1 = D.Dur; }
             Top(run);
+            Lap(1);
             if (page == 0) Briefing();
-            else Lanes();
+            else { Lanes(); Lap(7); }
             if (tip != null) TipBox.Draw(tip, tipAnchor, new Rect(0, 0, W, H), u);
+            Lap(8);
         }
 
         private static void Top(Run run)
@@ -787,10 +847,15 @@ namespace DamageTracker
         private static void Briefing()
         {
             Headline();
+            Lap(2);
             FindingsPanel();
+            Lap(3);
             Sources();
+            Lap(4);
             Graph();
+            Lap(5);
             Depths();
+            Lap(6);
         }
 
         private static void Headline()
@@ -814,13 +879,18 @@ namespace DamageTracker
             }
             T(R(250, 152, 208, 16), "DPS over the run, peak " + Fmt.Short(D.Peak), 11, Txt.Dim, TextAnchor.MiddleRight);
 
-            float cw = (428f - 18f) / 4f;
+            // Chips as wide as their text needs, with what is left shared out, so a long average never gets cut off.
             string[] text = { Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0) + " avg DPS", Fmt.Time(D.Dur), "Threat " + run.MaxThreat, run.Rolls > 0 ? Fmt.Share(run.Crits / (double)run.Rolls) + " crit" : "No rolls" };
             Ico[] ic = { Ico.Dps, Ico.Clock, Ico.Threat, Ico.Crit };
             Color[] tint = { Txt.Value, Txt.Dim, Threat, Color.white };
+            float avail = 428f - 18f, sum = 0f, cx = 38f;
+            var need = new float[4];
+            for (int j = 0; j < 4; j++) { need[j] = Txt.Width(text[j], Txt.Head, Fs(13)) / u + 36f; sum += need[j]; }
             for (int j = 0; j < 4; j++)
             {
-                var r = R(38 + j * (cw + 6), 184, cw, 30);
+                float cw = sum <= avail ? need[j] + (avail - sum) / 4f : need[j] * avail / sum;
+                var r = R(cx, 184, cw, 30);
+                cx += cw + 6f;
                 bool hot = Hot(r);
                 Gfx.Fill(r, hot ? RowHot : C(0x111C1F));
                 Gfx.Rim(r, new Color(1f, 1f, 1f, hot ? 0.18f : 0.06f), 1f);
@@ -918,14 +988,7 @@ namespace DamageTracker
                 Chip(new Rect(r.x + 6 * u, r.y + 6 * u, 22 * u, 22 * u), s, D.Col[i]);
                 LineKey(new Rect(r.x + 36 * u, r.y, 22 * u, r.height), D.Col[i], D.Sib[i], 2.5f * u);
                 float nx = r.x + 66 * u;
-                float nw = Txt.Width(s.Name, Txt.Body, Fs(14));
-                T(new Rect(nx, r.y, nw + 4, r.height), s.Name, 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
-                float bx = nx + nw + 8 * u, bs = 13 * u, limit = r.xMax - 76 * u;
-                if (s.Kind == Kind.Dot && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Dot, Txt.Dim); bx += bs + 3 * u; }
-                if (s.Kind == Kind.Artifact && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Artifact, KindColor("artifact")); bx += bs + 3 * u; }
-                if (s.Hits > 0 && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Ico.Crit, Txt.Main); bx += bs + 3 * u; }
-                for (int k = 1; k < Names.StatusEnd; k++)
-                    if (s.Status[k] > 0 && bx + bs < limit) { Icons.Draw(new Rect(bx, r.y + (r.height - bs) / 2, bs, bs), Icons.Status(k), Names.StatusColor[k], false); bx += bs + 3 * u; }
+                T(new Rect(nx, r.y, r.xMax - nx - 80 * u, r.height), s.Name, 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
                 T(new Rect(r.xMax - 74 * u, r.y, 66 * u, r.height), D.TotalText[i], 14, Txt.Value, TextAnchor.MiddleRight);
                 if (hot)
                 {

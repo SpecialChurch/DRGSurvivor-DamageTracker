@@ -1,29 +1,37 @@
 // Author: Turtle-12
-// Borrows the game's own fonts. The game keeps Rift Soft Bold (its headline face) and Acumin Pro Condensed loaded
-// as regular Unity fonts with their font data, so IMGUI can draw with them directly. Nothing is copied or bundled:
-// the mod only holds a reference to fonts the game already loaded. Until they turn up, the Unity default is used.
+// Borrows the game's own fonts for the IMGUI text. The game's files hold Rift Soft Bold (its headline face) and Acumin
+// Pro Condensed as Unity fonts, but they only count once the game has loaded them, and 0.5.1 never saw them loaded: its
+// one search window closed two minutes after launch. The game draws its own text with TextMeshPro, whose font assets can
+// point back at the source font, so those are checked too. Until either turns up, the Unity default is used.
+//
+// Each game state (menu, run, end screen) gets three searches, 3, 15 and 45 seconds after it starts. With the debug log
+// on, the first search in each state lists every font and TextMeshPro font asset that is loaded, so a missing font can be
+// tracked down from the log.
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Il2CppInterop.Runtime;
 using UnityEngine;
+using EGameState = GameController.EGameState;
 
 namespace DamageTracker
 {
     internal static class GameFonts
     {
-        private const string HeadName = "Rift_Soft_Bold", BodyName = "AcuminProCondensed";
+        private static readonly float[] Delays = { 3f, 15f, 45f };
         private static Font head, body;
-        private static float nextTry;
-        private static int tries;
-        private static bool listed;
+        private static EGameState state;
+        private static float stateAt;
+        private static int searches;
+        private static bool tmpBroken, sourceBroken;
 
         public static int Version;   // bumps when a font is found or lost, so text styles rebuild
 
         public static Font Head => Settings.UseGameFonts.Value ? head : null;
         public static Font Body => Settings.UseGameFonts.Value ? body : null;
 
-        // Runs from Update. A few cheap searches, a few seconds apart, until both fonts are found.
+        // Runs from Update. Cheap until a search is due.
         public static void Tick()
         {
             if (!Settings.UseGameFonts.Value) return;
@@ -32,30 +40,110 @@ namespace DamageTracker
                 if (Alive()) return;
                 Lost();
             }
-            if (tries >= 30 || Time.unscaledTime < nextTry) return;
-            nextTry = Time.unscaledTime + 4f;
-            tries++;
-            try
-            {
-                var all = Resources.FindObjectsOfTypeAll<Font>();
-                var names = new StringBuilder();
-                for (int i = 0; i < all.Length; i++)
-                {
-                    var f = all[i];
-                    if (f == null) continue;
-                    string n = f.name;
-                    names.Append(' ').Append(n);
-                    if (head == null && n == HeadName) { Keep(f); head = f; Version++; Plugin.L.LogInfo("Using the game font " + n + " for headers"); }
-                    if (body == null && n == BodyName) { Keep(f); body = f; Version++; Plugin.L.LogInfo("Using the game font " + n + " for text and numbers"); }
-                }
-                if (!listed && Settings.DebugLog.Value && (head != null || tries == 1)) { listed = true; Plugin.L.LogInfo("Loaded fonts:" + names); }
-            }
+            var s = Tracker.State;
+            if (s != state) { state = s; stateAt = Time.unscaledTime; searches = 0; }
+            if (searches >= Delays.Length || Time.unscaledTime - stateAt < Delays[searches]) return;
+            searches++;
+            try { Search(searches == 1 && Settings.DebugLog.Value); }
             catch (Exception e)
             {
-                tries = 99;
-                Plugin.L.LogWarning("Could not look up the game fonts, using the Unity default: " + e.Message);
+                searches = Delays.Length;
+                Plugin.L.LogWarning("Could not look up the game fonts in " + s + ": " + e.Message);
             }
         }
+
+        // "Rift_Soft_Bold", "RiftSoft-Bold" and the like all count.
+        private static string Key(string n)
+        {
+            var sb = new StringBuilder(n.Length);
+            foreach (char c in n) if (char.IsLetter(c)) sb.Append(char.ToLowerInvariant(c));
+            return sb.ToString();
+        }
+
+        private static bool IsHead(string k) => k.Contains("riftsoft");
+        private static bool IsBody(string k) => k.Contains("acumin");
+
+        private static void Search(bool list)
+        {
+            var names = list ? new StringBuilder() : null;
+            var fonts = Resources.FindObjectsOfTypeAll<Font>();
+            for (int i = 0; i < fonts.Length; i++)
+            {
+                var f = fonts[i];
+                if (f == null) continue;
+                string n = f.name;
+                names?.Append(' ').Append(n);
+                Consider(f, n, "font");
+            }
+            if (names != null) Plugin.L.LogInfo("Fonts loaded in " + state + " (" + fonts.Length + "):" + names);
+            if (head != null && body != null) return;
+            SearchTmp(list);
+        }
+
+        private static void Consider(Font f, string n, string via)
+        {
+            if (f == null || string.IsNullOrEmpty(n)) return;
+            string k = Key(n);
+            // Prefer the bold cut for headers when there are several weights.
+            if (IsHead(k) && (head == null || (!Key(head.name).Contains("bold") && k.Contains("bold"))))
+            {
+                Keep(f);
+                head = f;
+                Version++;
+                Plugin.L.LogInfo("Using the game font " + n + " for headers (" + via + ")");
+            }
+            else if (IsBody(k) && body == null)
+            {
+                Keep(f);
+                body = f;
+                Version++;
+                Plugin.L.LogInfo("Using the game font " + n + " for text and numbers (" + via + ")");
+            }
+        }
+
+        // TextMeshPro font assets, and the source font each one keeps a reference to, when it keeps one.
+        private static void SearchTmp(bool list)
+        {
+            if (tmpBroken) return;
+            try { SearchTmpInner(list); }
+            catch (Exception e)
+            {
+                tmpBroken = true;
+                Plugin.L.LogInfo("TextMeshPro font assets cannot be read here: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void SearchTmpInner(bool list)
+        {
+            var names = list ? new StringBuilder() : null;
+            var assets = Resources.FindObjectsOfTypeAll<TMPro.TMP_FontAsset>();
+            for (int i = 0; i < assets.Length; i++)
+            {
+                var a = assets[i];
+                if (a == null) continue;
+                var src = SourceOf(a);
+                string srcName = src != null ? src.name : null;
+                names?.Append(' ').Append(a.name).Append(" (").Append(srcName ?? "no source").Append(')');
+                if (src != null) Consider(src, srcName, "TextMeshPro asset " + a.name);
+            }
+            if (names != null) Plugin.L.LogInfo("TextMeshPro font assets in " + state + " (" + assets.Length + "):" + names);
+        }
+
+        private static Font SourceOf(TMPro.TMP_FontAsset a)
+        {
+            if (sourceBroken) return null;
+            try { return SourceOfInner(a); }
+            catch (Exception e)
+            {
+                sourceBroken = true;
+                Plugin.L.LogInfo("TMP_FontAsset.sourceFontFile is not available here: " + e.GetType().Name);
+                return null;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Font SourceOfInner(TMPro.TMP_FontAsset a) => a.sourceFontFile;
 
         // The reference keeps the font alive on the game's side of the interop, the same as the icon textures.
         private static void Keep(Font f) => IL2CPP.il2cpp_gchandle_new(f.Pointer, false);
@@ -71,7 +159,8 @@ namespace DamageTracker
         {
             if (head == null && body == null) return;
             head = body = null;
-            tries = 0;
+            searches = 0;
+            stateAt = Time.unscaledTime;
             Version++;
             Plugin.L.LogWarning("Game fonts were lost, using the Unity default until they are found again.");
         }

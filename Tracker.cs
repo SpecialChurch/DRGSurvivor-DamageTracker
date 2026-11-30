@@ -35,7 +35,7 @@ namespace DamageTracker
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
         public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
         public static readonly int[] Hits = new int[Enum.GetValues(typeof(Hk)).Length];
-        public static void Hit(Hk h) => Hits[(int)h]++;
+        public static void Hit(Hk h) { Hits[(int)h]++; Perf.FrameHooks++; }
         private static readonly HashSet<(string, string, string)> Logged = new();
         private static int zoneCredit, projCredit;
 
@@ -414,6 +414,44 @@ namespace DamageTracker
             }
         }
 
+        // The game counts every status a weapon applies (TrackedStatusEffectStacks), including ones applied by code we do
+        // not hook, such as the fire trail from a Fist Bomb overclock. Those arrive with no known source. When a weapon's own
+        // count is ahead of what was placed on it, the gap comes out of the unplaced pool for the status its damage type
+        // applies. Cold is left out: the game counts cold in raw stack units and the mod counts applications.
+        private static void PlaceLooseStatus(Run r)
+        {
+            for (int i = 0; i < r.Sources.Count; i++)
+            {
+                var s = r.Sources[i];
+                if (s.Kind != Kind.Weapon) continue;
+                int st = StatusOf(s.Type);
+                if (st <= 1 || Loose[st] < 1) continue;
+                double placed = 0;
+                for (int k = 1; k < Names.StatusEnd; k++) placed += s.Status[k];
+                double gap = s.Stacks - placed;
+                if (gap < 1) continue;
+                double take = Math.Min(gap, Loose[st]);
+                s.Status[st] += take;
+                Loose[st] -= take;
+                if (FirstTime("placed", s.Name, Names.Status[st]))
+                    Plugin.L.LogInfo("Status " + Names.Status[st] + " with no known source placed on " + s.Name + " from the game's own count (" + Fmt.Num(take) + " so far)");
+            }
+        }
+
+        // The status a damage type applies: Kinetic stuns, Cryo chills, Fire burns, Acid corrodes, Electrical electrocutes.
+        private static int StatusOf(int type)
+        {
+            switch (type)
+            {
+                case 0: return 2;
+                case 1: return 1;
+                case 2: return 3;
+                case 3: return 5;
+                case 5: return 4;
+                default: return 0;
+            }
+        }
+
         public static void SpreadEnter() { Hit(Hk.Spread); SpreadDepth++; }
         public static void SpreadLeave() { if (SpreadDepth > 0) SpreadDepth--; }
 
@@ -560,6 +598,8 @@ namespace DamageTracker
                     }
                 }
             }
+
+            if (r == Run) PlaceLooseStatus(r);
 
             // Category 9 is damage the game reports with any other source. Context sources can claim it, so it belongs
             // in the pool too, or claimed damage would be taken off "Other sources" twice.

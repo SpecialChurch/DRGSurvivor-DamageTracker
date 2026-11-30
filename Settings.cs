@@ -27,8 +27,10 @@ namespace DamageTracker
         public static ConfigEntry<string> TextEffect, BodyColor, NumberColor, HeaderColor;
         public static ConfigEntry<bool> UseGameFonts;
 
-        public static ConfigEntry<bool> ShowStatus, ShowStatusRate, ShowStatusTotal, ShowStatusIcons;
+        public static ConfigEntry<bool> ShowStatus, ShowStatusHeader, ShowStatusRate, ShowStatusTotal, ShowStatusPercent, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
+        public static ConfigEntry<float> StatusMinPercent;
+        public static ConfigEntry<string> StatusSortBy, StatusBarBasis;
 
         public static ConfigEntry<bool> SaveRuns, AutoOpenReview, ShowReviewIcons, SmoothLines, HideEmptySources;
         public static ConfigEntry<int> KeepRuns, SampleSeconds;
@@ -65,18 +67,24 @@ namespace DamageTracker
             BodySize = Add(c, Text, "BodySize", 16, "Size of names.", new AcceptableValueRange<int>(8, 40));
             NumberSize = Add(c, Text, "NumberSize", 16, "Size of numbers and subheadings.", new AcceptableValueRange<int>(8, 40));
             HeaderSize = Add(c, Text, "HeaderSize", 20, "Size of headers.", new AcceptableValueRange<int>(8, 48));
-            TextEffect = Add(c, Text, "TextEffect", "Outline", "Effect behind the text.", new AcceptableValueList<string>("None", "Shadow", "Outline"));
-            EffectThickness = Add(c, Text, "EffectThickness", 1, "Shadow offset or outline thickness in pixels.", new AcceptableValueRange<int>(1, 4));
+            TextEffect = Add(c, Text, "TextEffect", "Outline", "Effect behind the text. Shadow is a soft dark edge around each letter, Outline a hard one.", new AcceptableValueList<string>("None", "Shadow", "Outline"));
+            EffectThickness = Add(c, Text, "EffectThickness", 1, "Shadow or outline size in pixels.", new AcceptableValueRange<int>(1, 4));
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Hex color of names.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Hex color of numbers.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Hex color of headers.");
             UseGameFonts = Add(c, Text, "UseGameFonts", true, "Draw text with the game's own fonts (Rift Soft Bold and Acumin Pro Condensed) once the game has loaded them. Off uses the Unity default font.");
 
             ShowStatus = Add(c, Status, "ShowStatus", true, "Show the status effect application panel under the damage panel.");
-            ShowStatusRate = Add(c, Status, "ShowRate", true, "Show applications per second (APS) per weapon.");
-            ShowStatusTotal = Add(c, Status, "ShowTotal", true, "Show total status applications per weapon.");
-            StatusRows = Add(c, Status, "StatusRows", 6, "Maximum number of weapon rows in the status panel.", new AcceptableValueRange<int>(1, 12));
+            ShowStatusHeader = Add(c, Status, "ShowHeader", true, "Show the row of column titles above the status bars.");
+            ShowStatusRate = Add(c, Status, "ShowRate", true, "Show applications per second (APS) per source.");
+            ShowStatusTotal = Add(c, Status, "ShowTotal", true, "Show total status applications per source.");
+            ShowStatusPercent = Add(c, Status, "ShowPercent", true, "Show each source's share of all status applications.");
             ShowStatusIcons = Add(c, Status, "ShowIcons", true, "Show icons next to source names in the status panel.");
+            StatusRows = Add(c, Status, "StatusRows", 6, "Maximum number of status bars.", new AcceptableValueRange<int>(1, 12));
+            StatusMinPercent = Add(c, Status, "MinPercent", 0.5f, "Hide sources below this percent of all status applications.", new AcceptableValueRange<float>(0f, 20f));
+            StatusSortBy = Add(c, Status, "SortOrder", "Rate", "Order the status bars by applications per second or by total applications.", new AcceptableValueList<string>("Rate", "Total"));
+            StatusBarBasis = Add(c, Status, "BarBasis", "Top source", "Bar length is relative to the top source or to the share of all status applications.",
+                new AcceptableValueList<string>("Top source", "Share of total"));
 
             SaveRuns = Add(c, History, "SaveRuns", true, "Save a small file for every finished run.");
             AutoOpenReview = Add(c, History, "AutoOpenReview", true, "Open the run review automatically on the end screen. The review key still opens it when this is off.");
