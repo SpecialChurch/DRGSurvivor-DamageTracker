@@ -68,7 +68,7 @@ namespace DamageTracker
             NumberSize = Add(c, Text, "NumberSize", 16, "Size of numbers and subheadings.", new AcceptableValueRange<int>(8, 40));
             HeaderSize = Add(c, Text, "HeaderSize", 20, "Size of headers.", new AcceptableValueRange<int>(8, 48));
             TextEffect = Add(c, Text, "TextEffect", "Outline", "Effect behind the text. Shadow is a soft dark edge around each letter, Outline a hard one.", new AcceptableValueList<string>("None", "Shadow", "Outline"));
-            EffectThickness = Add(c, Text, "EffectThickness", 1, "Shadow or outline size in pixels.", new AcceptableValueRange<int>(1, 4));
+            EffectThickness = Add(c, Text, "EffectThickness", 1, "Shadow or outline size in screen pixels.", new AcceptableValueRange<int>(1, 3));
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Hex color of names.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Hex color of numbers.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Hex color of headers.");

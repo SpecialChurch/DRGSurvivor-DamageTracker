@@ -85,13 +85,32 @@ namespace DamageTracker
 
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
 
-        // Every declared method of a type whose name contains one of the parts. Used for map features, so compiler made
-        // callbacks (the supply pod's landing, for one) are covered along with the method that sets them up.
+        // Every declared method of a type whose name contains one of the parts, and the same in its nested types. Used for map
+        // features and exploders, so compiler made code is covered along with the method that sets it up: callbacks (the
+        // supply pod's landing), and coroutines, whose body runs later in a nested class's MoveNext (an exploder's delayed
+        // blast). A coroutine's class carries the method's name, so all of its methods count.
         private static IEnumerable<MethodBase> Containing(Type type, params string[] parts)
         {
             foreach (var m in AccessTools.GetDeclaredMethods(type))
                 foreach (var p in parts)
                     if (m.Name.Contains(p)) { yield return m; break; }
+            foreach (var n in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (n.ContainsGenericParameters) continue;
+                bool named = false;
+                foreach (var p in parts) if (n.Name.Contains(p)) { named = true; break; }
+                foreach (var m in AccessTools.GetDeclaredMethods(n))
+                {
+                    if (m.IsConstructor || m.IsAbstract || m.ContainsGenericParameters) continue;
+                    if (named ? m.Name == "MoveNext" : Matches(m.Name, parts)) yield return m;
+                }
+            }
+        }
+
+        private static bool Matches(string name, string[] parts)
+        {
+            foreach (var p in parts) if (name.Contains(p)) return true;
+            return false;
         }
 
         // ---- the environment ----------------------------------------------------------------------
@@ -101,7 +120,7 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Enemy), "TakeDamage")]
         private static class EnemyHit
         {
-            private static void Prefix(Enemy __instance, EDamageType __2, EDamageSource __4, Entity __5) { long t = Perf.T(); Tracker.HitStart(__instance, __2, __4, __5); Perf.Add(Sec.Hit, t); }
+            private static void Prefix(Enemy __instance, long __0, EDamageType __2, EDamageSource __4, Entity __5) { long t = Perf.T(); Tracker.HitStart(__instance, __0, __2, __4, __5); Perf.Add(Sec.Hit, t); }
             private static void Finalizer(Enemy __instance) { long t = Perf.T(); Tracker.HitEnd(__instance); Perf.Add(Sec.Hit, t); }
         }
 
@@ -109,14 +128,25 @@ namespace DamageTracker
         private static class EnemyDie { private static void Prefix(Enemy __instance) { long t = Perf.T(); Tracker.Killed(__instance); Perf.Add(Sec.Hit, t); } }
 
         // Map features that hurt enemies. While their code runs, damage, outright kills, statuses and freezes that are not the
-        // player's go to a source with the feature's name. The names match the game's own damage source names where there is
-        // one (Falling Icicle, Hot Rock, Red Vine), so both routes land on the same row. A feature missing from this list is
-        // still counted, as "Environment", with its call stack in the log.
+        // player's go to the feature's name, a part of the Biome Hazards row (Supply Pod and Exploders have rows of their own,
+        // see Tracker.EnvGroup). The names match the game's own damage source names where there is one (Falling Icicle, Hot
+        // Rock, Red Vine), so both routes land on the same part. A feature missing from this list is still counted, as
+        // "Environment", with what was going on at the time in the log.
         [HarmonyPatch]
         private static class EnvSupplyPod
         {
             private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(SupplyPod), "HandleLanding");
             private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Supply Pod");
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        // Exploders blow up through their own weapon, and the blast reaches other enemies a moment later from a coroutine
+        // (IEDelayedFriendlyFire), so both are covered. All exploder kinds (cryo ones too) share this weapon.
+        [HarmonyPatch]
+        private static class EnvExploder
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosionWeaponHandler), "Explode", "FriendlyFire");
+            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Exploders");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
@@ -259,7 +289,7 @@ namespace DamageTracker
         private static class TotalDamage
         {
             private static void Prefix() => Tracker.RollSuper = false;
-            private static void Postfix(WeaponHandler __instance, bool __0) { long t = Perf.T(); Tracker.WeaponRoll(__instance, __0); Perf.Add(Sec.Roll, t); }
+            private static void Postfix(WeaponHandler __instance, bool __0, Enemy __1) { long t = Perf.T(); Tracker.WeaponRoll(__instance, __0, __1); Perf.Add(Sec.Roll, t); }
         }
 
         [HarmonyPatch(typeof(WeaponHandler), "Init")]

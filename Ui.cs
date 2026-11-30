@@ -324,21 +324,23 @@ namespace DamageTracker
             catch (Exception e) { GlFailed(e, began); }
         }
 
-        // Diagonal hazard stripes: flat bars, rotated, inside a clip.
+        // Diagonal hazard stripes, as slanted quads on the GPU. Only whole stripes are drawn, so nothing reaches outside r.
+        // (Rotated bars inside a clip, the old way, are not clipped correctly by IMGUI and spilled above the header in 0.5.4.)
         public static void Stripes(Rect r, Color a, Color b)
         {
             Fill(r, b);
-            GuiXform.BeginClip(r);
-            var saved = GUI.matrix;
-            GuiXform.RotateAroundPivot(-45f, r.position); // the clip's top left corner, in screen coordinates
-            float step = Mathf.Max(6f, r.height * 0.6f), len = r.width + r.height;
-            var old = GUI.color;
-            GUI.color = a;
-            for (float x = -r.height * 0.7072f - step; x < r.width * 0.7072f; x += step * 2f)
-                Tex(new Rect(x, -len, step, len * 2f), Texture2D.whiteTexture);
-            GUI.color = old;
-            GUI.matrix = saved;
-            GuiXform.EndClip();
+            if (!UseGl || r.height < 2f) return;
+            float h = r.height, step = Mathf.Max(6f, h * 0.6f);
+            bool began = false;
+            try
+            {
+                if (!GlBegin()) { glBroken = true; return; }
+                began = true;
+                for (float x = r.x; x + h + step <= r.xMax; x += step * 2f)
+                    GlQuad(new Vector2(x, r.yMax), new Vector2(x + h, r.y), new Vector2(x + h + step, r.y), new Vector2(x + step, r.yMax), a);
+                GlEnd();
+            }
+            catch (Exception e) { GlFailed(e, began); }
         }
 
         // After a drawing error: put the GUI state back so the next frame starts clean.
@@ -369,11 +371,18 @@ namespace DamageTracker
         }
     }
 
-    // The HUD's text styles, built from the size and color settings. Text is drawn with an optional shadow or outline.
+    // The HUD's text styles, built from the size and color settings at the HUD's scale. Text is drawn with an optional
+    // shadow or outline.
+    //
+    // The HUD lays itself out in panel units under a scale matrix. Text drawn under that matrix is rasterized at the
+    // unscaled size and then stretched, which blurs it, and an effect offset of one unit lands between pixels. So while the
+    // HUD draws, text is only collected (Begin), and Flush draws it after the matrix is reset: in screen pixels, with fonts
+    // built at the scaled size and every copy on whole pixels.
     internal sealed class TextStyles
     {
         public GUIStyle Body, BodyD, Num, NumD, Head, HeadD, ColL, ColLD, ColR, ColRD, HeadK, NumK, Cen, CenK, Big, BigD, Small, SmallD;
         public int Effect, Thick;
+        public float Sc = 1f;   // the HUD scale the font sizes were built for
         public Color BodyC, NumC, HeadC;
         private string key = "";
         private float checkAt;
@@ -384,7 +393,7 @@ namespace DamageTracker
             checkAt = Time.unscaledTime + 0.5f;
             var s = Settings.BodySize.Value + "," + Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value +
                     Settings.NumberColor.Value + Settings.HeaderColor.Value + Settings.TextEffect.Value + Settings.EffectThickness.Value + "," +
-                    GameFonts.Version + Settings.UseGameFonts.Value;
+                    GameFonts.Version + Settings.UseGameFonts.Value + "," + Settings.Scale.Value;
             if (s == key && Body != null) return false;
             key = s;
             return true;
@@ -393,24 +402,25 @@ namespace DamageTracker
         public void Build()
         {
             Effect = Settings.TextEffect.Value == "Shadow" ? 1 : Settings.TextEffect.Value == "Outline" ? 2 : 0;
-            Thick = Settings.EffectThickness.Value;
+            Thick = Mathf.Clamp(Settings.EffectThickness.Value, 1, 3);
+            Sc = Mathf.Max(0.1f, Settings.Scale.Value);
             BodyC = Settings.Parse(Settings.BodyColor, Color.white);
             NumC = Settings.Parse(Settings.NumberColor, new Color(1f, 0.88f, 0.54f));
             HeadC = Settings.Parse(Settings.HeaderColor, new Color(1f, 0.69f, 0f));
             Font body = GameFonts.Body, head = GameFonts.Head;
-            int small = Mathf.Max(8, Settings.NumberSize.Value * 4 / 5);
-            Body = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, BodyC);
-            BodyD = Make(body, Settings.BodySize.Value, TextAnchor.MiddleLeft, Color.black);
-            Num = Make(body, Settings.NumberSize.Value, TextAnchor.MiddleRight, NumC);
-            NumD = Make(body, Settings.NumberSize.Value, TextAnchor.MiddleRight, Color.black);
-            Head = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, HeadC);
-            HeadD = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, Color.black);
-            HeadK = Make(head, Settings.HeaderSize.Value, TextAnchor.MiddleLeft, Gfx.Ink);
-            NumK = Make(body, Settings.NumberSize.Value, TextAnchor.MiddleRight, Gfx.Ink);
-            Cen = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, HeadC);
-            CenK = Make(head, Settings.HeaderSize.Value - 2, TextAnchor.MiddleCenter, Gfx.Ink);
-            Big = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, BodyC);
-            BigD = Make(head, Settings.HeaderSize.Value * 2, TextAnchor.MiddleCenter, Color.black);
+            int small = S(Mathf.Max(8, Settings.NumberSize.Value * 4 / 5)), bs = S(Settings.BodySize.Value), ns = S(Settings.NumberSize.Value), hs = S(Settings.HeaderSize.Value);
+            Body = Make(body, bs, TextAnchor.MiddleLeft, BodyC);
+            BodyD = Make(body, bs, TextAnchor.MiddleLeft, Color.black);
+            Num = Make(body, ns, TextAnchor.MiddleRight, NumC);
+            NumD = Make(body, ns, TextAnchor.MiddleRight, Color.black);
+            Head = Make(head, hs, TextAnchor.MiddleLeft, HeadC);
+            HeadD = Make(head, hs, TextAnchor.MiddleLeft, Color.black);
+            HeadK = Make(head, hs, TextAnchor.MiddleLeft, Gfx.Ink);
+            NumK = Make(body, ns, TextAnchor.MiddleRight, Gfx.Ink);
+            Cen = Make(head, S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, HeadC);
+            CenK = Make(head, S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, Gfx.Ink);
+            Big = Make(head, S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, BodyC);
+            BigD = Make(head, S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, Color.black);
             ColL = Make(body, small, TextAnchor.MiddleLeft, HeadC);
             ColLD = Make(body, small, TextAnchor.MiddleLeft, Color.black);
             ColR = Make(body, small, TextAnchor.MiddleRight, HeadC);
@@ -418,6 +428,8 @@ namespace DamageTracker
             Small = Make(body, small, TextAnchor.MiddleLeft, BodyC);
             SmallD = Make(body, small, TextAnchor.MiddleLeft, Color.black);
         }
+
+        private int S(int size) => Mathf.Max(6, Mathf.RoundToInt(size * Sc));
 
         private static GUIStyle Make(Font f, int size, TextAnchor a, Color c)
         {
@@ -436,7 +448,23 @@ namespace DamageTracker
         private static GUIContent lastContent;
         private static bool contentBroken;
 
-        [MethodImpl(MethodImplOptions.NoInlining)] private static void LabelC(Rect r, GUIContent c, GUIStyle s) => GUI.Label(r, c, s);
+        // GUIStyle.Draw is what GUI.Label ends in. Called directly it skips the label's checks (that it is inside OnGUI,
+        // which event it is, the tooltip text), which matters with nine copies per outlined line. Everything that draws
+        // text here runs on the repaint event only, which Draw requires.
+        private static bool drawBroken;
+
+        private static void LabelC(Rect r, GUIContent c, GUIStyle s)
+        {
+            if (!drawBroken)
+            {
+                try { StyleDraw(r, c, s); return; }
+                catch (MissingMethodException) { drawBroken = true; }
+            }
+            GuiLabel(r, c, s);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void StyleDraw(Rect r, GUIContent c, GUIStyle s) => s.Draw(r, c, false, false, false, false);
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void GuiLabel(Rect r, GUIContent c, GUIStyle s) => GUI.Label(r, c, s);
         [MethodImpl(MethodImplOptions.NoInlining)] private static GUIContent NewContent(string t) => new GUIContent(t);
 
         public static GUIContent Content(string text)
@@ -466,29 +494,56 @@ namespace DamageTracker
             GUI.Label(r, text, s);
         }
 
+        private struct Cmd { public Rect R; public string Text; public GUIStyle Main, Dark; }
+        private readonly List<Cmd> queue = new();
+        private bool queuing;
+
+        public void Begin() { queue.Clear(); queuing = true; }
+
+        // Draws what was collected since Begin, in screen pixels. Call with the GUI matrix back at identity.
+        public void Flush()
+        {
+            queuing = false;
+            for (int i = 0; i < queue.Count; i++)
+            {
+                var c = queue[i];
+                var r = c.R;
+                float x0 = Mathf.Round(r.x * Sc), y0 = Mathf.Round(r.y * Sc);
+                DrawNow(new Rect(x0, y0, Mathf.Round(r.xMax * Sc) - x0, Mathf.Round(r.yMax * Sc) - y0), c.Text, c.Main, c.Dark);
+            }
+            queue.Clear();
+        }
+
+        // Text with the shadow or outline setting, in panel units while collecting.
         public void Draw(Rect r, string text, GUIStyle main, GUIStyle dark)
         {
             if (string.IsNullOrEmpty(text)) return;
+            if (queuing) { queue.Add(new Cmd { R = r, Text = text, Main = main, Dark = dark }); return; }
+            DrawNow(r, text, main, dark);
+        }
+
+        // Text with no effect, for dark text on the amber header.
+        public void Plain(Rect r, string text, GUIStyle style) => Draw(r, text, style, null);
+
+        // The effect is eight dark copies one ring of whole pixels out (diagonals a little closer, so the ring is round),
+        // under the text. Shadow is faint copies, a soft edge centered on the letters; outline is near opaque.
+        private void DrawNow(Rect r, string text, GUIStyle main, GUIStyle dark)
+        {
             long t0 = Perf.T();
-            if (Effect == 1)
+            if (Effect != 0 && dark != null)
             {
-                // A soft shadow centered on the letters: four faint copies around them instead of one offset down and right.
-                float t = Thick;
+                int t = Thick, d = Mathf.Max(1, Mathf.RoundToInt(t * 0.71f));
                 var old = GUI.contentColor;
-                GUI.contentColor = new Color(1f, 1f, 1f, 0.45f);
-                Lbl(new Rect(r.x - t, r.y - t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x + t, r.y - t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x - t, r.y + t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x + t, r.y + t, r.width, r.height), text, dark);
+                GUI.contentColor = new Color(1f, 1f, 1f, Effect == 1 ? 0.4f : 0.95f);
+                Lbl(new Rect(r.x - t, r.y, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x + t, r.y, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x, r.y - t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x, r.y + t, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x - d, r.y - d, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x + d, r.y - d, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x - d, r.y + d, r.width, r.height), text, dark);
+                Lbl(new Rect(r.x + d, r.y + d, r.width, r.height), text, dark);
                 GUI.contentColor = old;
-            }
-            else if (Effect == 2)
-            {
-                float t = Thick;
-                Lbl(new Rect(r.x - t, r.y - t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x + t, r.y - t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x - t, r.y + t, r.width, r.height), text, dark);
-                Lbl(new Rect(r.x + t, r.y + t, r.width, r.height), text, dark);
             }
             Lbl(r, text, main);
             Perf.Sub(Sec.HudText, t0);
@@ -603,16 +658,52 @@ namespace DamageTracker
         }
     }
 
-    // Tooltip box: icon, title and subtitle on a header strip, rows with the value first, and an optional note.
+    // Tooltip box: icon, title and subtitle on a header strip, rows with the value first, and an optional note. The box is
+    // as wide as its longest line needs, within limits. A label that still does not fit wraps beside its value, or under
+    // it when the value leaves too little room, and its row grows to match.
     internal static class TipBox
     {
+        private const int MaxRows = 64;
+        private static readonly float[] RowH = new float[MaxRows], ValW = new float[MaxRows];
+        private static readonly bool[] Wrap = new bool[MaxRows], Below = new bool[MaxRows];
+
         public static void Draw(TipData t, Rect anchor, Rect bounds, float u)
         {
             if (t == null) return;
-            float w = 300f * u, pad = 10f * u, head = (t.Sub != null ? 44f : 32f) * u, rh = 21f * u;
-            int fs = Mathf.RoundToInt(13f * u), fsSmall = Mathf.RoundToInt(12f * u);
+            float pad = 10f * u, rh = 21f * u, kw = 15f * u, gap = 8f * u, head = (t.Sub != null ? 44f : 32f) * u;
+            int fs = Mathf.RoundToInt(13f * u), fsSmall = Mathf.RoundToInt(12f * u), fsHead = Mathf.RoundToInt(15f * u);
+            float iconW = t.Icon != null ? 26f * u : 0f;
+            int n = Mathf.Min(t.Rows.Count, MaxRows);
+
+            float titleW = Txt.Width(t.Title, Txt.Head, fsHead), subW = t.Sub != null ? Txt.Width(t.Sub, Txt.Body, fsSmall) : 0f;
+            float w = Mathf.Max(titleW, subW) + iconW + pad * 2;
+            for (int i = 0; i < n; i++)
+            {
+                var row = t.Rows[i];
+                ValW[i] = Txt.Width(row.Value, Txt.Body, fs) + gap;
+                w = Mathf.Max(w, pad * 2 + kw + gap + ValW[i] + Txt.Width(row.Label, Txt.Body, fs) + 2f * u);
+            }
+            w = Mathf.Clamp(w, 260f * u, Mathf.Max(200f * u, Mathf.Min(420f * u, bounds.width - 8f)));
+
+            float lineH = fs * 1.25f, h = head + 8f * u;
+            for (int i = 0; i < n; i++)
+            {
+                var row = t.Rows[i];
+                Wrap[i] = Below[i] = false;
+                RowH[i] = rh;
+                float avail = w - pad * 2 - kw - gap - ValW[i];
+                if (!string.IsNullOrEmpty(row.Label) && Txt.Width(row.Label, Txt.Body, fs) > avail)
+                {
+                    Wrap[i] = true;
+                    if (avail < 110f * u) { Below[i] = true; avail = w - pad * 2 - kw - gap; }
+                    float lh = Txt.Height(row.Label, fs, avail);
+                    RowH[i] = Below[i] ? rh + lh : Mathf.Max(rh, lh + (rh - lineH));
+                }
+                h += RowH[i];
+            }
             float noteH = t.Note != null ? Txt.Height(t.Note, fsSmall, w - pad * 2) + 12f * u : 0f;
-            float h = head + 8f * u + t.Rows.Count * rh + noteH + 4f * u;
+            h += noteH + 4f * u;
+
             float x = anchor.xMax + 12f * u;
             if (x + w > bounds.xMax) x = anchor.x - 12f * u - w;
             x = Mathf.Max(bounds.x + 4f, x);
@@ -623,18 +714,21 @@ namespace DamageTracker
             Gfx.Fill(new Rect(r.x, r.y, r.width, head), new Color(0.075f, 0.125f, 0.118f, 1f));
             Gfx.Rim(r, t.Accent, 1f);
             float tx = r.x + pad;
-            if (t.Icon != null) { float s = 18f * u; Icons.Draw(new Rect(tx, r.y + (head - s) / 2, s, s), t.Icon, t.IconTint, false); tx += s + 8f * u; }
+            if (t.Icon != null) { float s = 18f * u; Icons.Draw(new Rect(tx, r.y + (head - s) / 2, s, s), t.Icon, t.IconTint, false); tx += iconW; }
+            // A title or subtitle wider than the widest box shrinks to fit rather than running past the edge.
+            float room = r.xMax - tx - pad;
+            int fsT = Fit(titleW, room, fsHead), fsS = Fit(subW, room, fsSmall);
             if (t.Sub != null)
             {
-                Txt.Draw(new Rect(tx, r.y + 5f * u, r.xMax - tx - pad, 20f * u), t.Title, Txt.Head, Mathf.RoundToInt(15f * u), Color.white);
-                Txt.Draw(new Rect(tx, r.y + 24f * u, r.xMax - tx - pad, 16f * u), t.Sub, Txt.Body, fsSmall, Txt.Dim);
+                Txt.Draw(new Rect(tx, r.y + 5f * u, room, 20f * u), t.Title, Txt.Head, fsT, Color.white);
+                Txt.Draw(new Rect(tx, r.y + 24f * u, room, 16f * u), t.Sub, Txt.Body, fsS, Txt.Dim);
             }
-            else Txt.Draw(new Rect(tx, r.y, r.xMax - tx - pad, head), t.Title, Txt.Head, Mathf.RoundToInt(15f * u), Color.white);
+            else Txt.Draw(new Rect(tx, r.y, room, head), t.Title, Txt.Head, fsT, Color.white);
             float yy = r.y + head + 5f * u;
-            for (int i = 0; i < t.Rows.Count; i++)
+            for (int i = 0; i < n; i++)
             {
                 var row = t.Rows[i];
-                float lx = r.x + pad, kw = 15f * u;
+                float lx = r.x + pad;
                 if (row.LineKey)
                 {
                     var c = row.Tint;
@@ -642,11 +736,12 @@ namespace DamageTracker
                     else Gfx.Fill(new Rect(lx, yy + rh / 2 - 1, kw, 2.5f * u), c);
                 }
                 else if (row.Icon != null) Icons.Draw(new Rect(lx, yy + (rh - 14f * u) / 2, 14f * u, 14f * u), row.Icon, row.Tint, false);
-                lx += kw + 8f * u;
-                float vw = Txt.Width(row.Value, Txt.Body, fs) + 8f * u;
-                Txt.Draw(new Rect(lx, yy, vw, rh), row.Value, Txt.Body, fs, Color.white);
-                Txt.Draw(new Rect(lx + vw, yy, r.xMax - lx - vw - pad, rh), row.Label, Txt.Body, fs, Txt.Dim);
-                yy += rh;
+                lx += kw + gap;
+                Txt.Draw(new Rect(lx, yy, ValW[i], rh), row.Value, Txt.Body, fs, Color.white);
+                if (!Wrap[i]) Txt.Draw(new Rect(lx + ValW[i], yy, r.xMax - lx - ValW[i] - pad, rh), row.Label, Txt.Body, fs, Txt.Dim);
+                else if (Below[i]) Txt.Wrapped(new Rect(lx, yy + rh, r.xMax - lx - pad, RowH[i] - rh), row.Label, fs, Txt.Dim);
+                else Txt.Wrapped(new Rect(lx + ValW[i], yy + (rh - lineH) / 2, r.xMax - lx - ValW[i] - pad, RowH[i]), row.Label, fs, Txt.Dim);
+                yy += RowH[i];
             }
             if (t.Note != null)
             {
@@ -654,5 +749,7 @@ namespace DamageTracker
                 Txt.Wrapped(new Rect(r.x + pad, yy + 9f * u, w - pad * 2, noteH), t.Note, fsSmall, Txt.Dim);
             }
         }
+
+        private static int Fit(float width, float room, int size) => width > room && width > 0 ? Mathf.Max(8, Mathf.FloorToInt(size * room / width)) : size;
     }
 }

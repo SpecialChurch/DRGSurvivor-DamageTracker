@@ -17,7 +17,7 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - Calculations all match how the game calculates existing damage tracking, so DPS and Damage Total values in-game and on the mod should always match.
 - Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
 - Actual effective rate for crits and super crits are counted per weapon.
-- Bars are split by damage type. A weapon that changes type mid run (an overclock, or a Carrier Drone cycling types) shows each type as its share of the bar. A weapon that deals several types at the same moment can't be split, because the game doesn't say which hit was which.
+- Bars are split by damage type. Each weapon hit is paired with the weapon's own damage call just before it (`GetTotalDamage` on the same enemy), so the bar shows the types its hits actually had. The Carrier Drone's sub drones each carry their own type, so its bar shows all four; a weapon an overclock switches to another type shows both. The run end log says how much of each weapon's damage was paired.
 - Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
 - How a status finds its source:
   1. Applied inside a weapon's own apply call: that weapon.
@@ -35,13 +35,12 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - **Default Melee:** covers all _default_ melee damage, so the pickaxe hits, punches, and Demolisher's Rockdozer.
 - **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
 - **Anything unclaimed so far:** goes to "Other sources" until they have support added to the mod.
-- **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted here, as the health it took off the enemy, and gets its own row:
-  - by the map feature whose code dealt it: Supply Pod, Explosive Plant, Explosive Spore, Falling Icicle, Desert Twister, Hot Rock, Red Vine
-  - by the kind of enemy that dealt it, from the game's own enemy type: Exploders (all three kinds, cryo ones included)
-  - by the game's damage source name (Toxic Fumes, Mutator, Wind)
-  - anything else as "Environment", with its call stack in the log so it can be named
+- **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted as the health it took off the enemy, on one of three rows:
+  - **Exploders:** other enemies caught when an exploder blows up, all three kinds (cryo included). The blast reaches them a moment later from a coroutine, which is hooked along with the explosion itself. The exploder's own death isn't counted.
+  - **Biome Hazards:** explosive plants and spores, falling icicles, desert twisters, hot rocks, red vines and toxic fumes. The tooltip and the run file keep each one's share.
+  - **Supply Pod:** enemies hit by the pod landing. Ones it kills outright count the health they had left.
 
-  Enemies the supply pod kills outright count the health they had left. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
+  Rarer cases get their own row: Enemies (any other enemy hurting enemies), Mutators, and Environment for anything not named yet, which the debug log describes so it can be. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
 
 ## Run Review
 Opens on the end screen, or with F8 from the menu. Two pages, switched with the tabs at the top or Tab.
@@ -132,7 +131,8 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
 - Weapon totals and DPS come straight from the game's weapon tracking.
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
-- Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon: whatever the weapon's total grew by since the last refresh (four times a second) goes to the type it has right then. The debug log compares that against the game's per type totals (`typeCheck`).
+- Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon comes from its hits: the weapon's damage call names the enemy, and the hit on that enemy right after carries the type. Until a weapon has a paired hit, its growth goes to the type its handler lists. The debug log compares the result against the game's per type totals (`typeCheck`).
+- HUD text is collected while the panel draws and then drawn in screen pixels, with fonts built at the HUD's scale. Drawn under the scale matrix it came out stretched and blurry, and a shadow offset landed between pixels. The shadow or outline is eight copies one ring of whole pixels out.
 - Enemies frozen are counted when an enemy goes from not frozen to frozen, watched in three places in the game's status code, with a short per-enemy window so one freeze isn't counted twice.
 - Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They're looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it doesn't hitch. Each one found is logged as `Icon X = game sprite Y`. Weapon and artifact icons picked up during a run are copied on the graphics card only, since reading them back stalled the frame for 20 to 25 ms.
 
@@ -147,14 +147,15 @@ Performance lines:
 
 Status and threat lines:
 - `Status report` at the end of a run: for every source, the game's own count against what the mod placed, any shortfall, and what was left with no source.
-- `Environment report` at the end of a run: hits by the player side, player hits with no attacker set, environment hits and outright kills, each environment source's total, and enemies killed outright with no known cause. `Enemies damaging enemies: ...` and `Environment source: ...` mark the first of each.
-- `... with no known source ... came from:` is the game's call stack for a sample of unclaimed statuses and freezes (the 1st, 10th, 100th and so on of each), so the code behind them can be found and hooked.
+- `Environment report` at the end of a run: hits by the player side, player hits with no attacker set, environment hits and outright kills, each environment row's total with its parts, exploders that went off, and enemies killed outright with no known cause. `Enemies damaging enemies: ...` and `Environment source: ...` mark the first of each.
+- `Damage types by weapon` at the end of a run: how much of each weapon's damage was paired with a hit, and the type split of those hits.
+- `... with no known source at ...` and `Environment damage with no known cause at ...` describe a sample of unclaimed statuses, freezes and environment hits: the hit in progress (enemy, damage source and type) and whose code was running. Unity's call stacks come back empty in this game build, so this replaced them in 0.5.5.
 - `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter.
 
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
 - Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
-- Environment damage hasn't been checked in play yet. The end of run `Environment report` in the log shows the hit counts, each source's total, and any enemies killed outright with no known cause.
+- The Exploders row and the per-hit weapon type split are new in 0.5.5 and not checked in play yet. In 0.5.4 most environment damage showed as plain "Environment"; the exploder hooks should claim it.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing

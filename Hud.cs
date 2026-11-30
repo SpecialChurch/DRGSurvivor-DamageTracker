@@ -251,6 +251,7 @@ namespace DamageTracker
 
             var saved = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(sc, sc, 1f));
+            st.Begin();   // text is collected here and drawn in screen pixels at the end, see TextStyles
 
             float sh = Mathf.Round(hh * 0.8f);
             float h = hh + (chips ? kh + 8 : 4) + (head ? ch : 0) + nRows * (bh + gap) + 4;
@@ -265,8 +266,8 @@ namespace DamageTracker
 
             Bracket(x, y, hh);
             Gfx.AmberBar(new Rect(x, y, w, hh), n);
-            TextStyles.Lbl(new Rect(x + n + 2, y, w * 0.45f, hh), "Damage", st.HeadK);
-            TextStyles.Lbl(new Rect(x + w * 0.35f, y, w * 0.65f - 8, hh), sub, st.NumK);
+            st.Plain(new Rect(x + n + 2, y, w * 0.45f, hh), "Damage", st.HeadK);
+            st.Plain(new Rect(x + w * 0.35f, y, w * 0.65f - 8, hh), sub, st.NumK);
             y += hh + 4;
 
             int tipKind = -1, tipId = -1;
@@ -376,8 +377,13 @@ namespace DamageTracker
                 st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), "Hover a row or icon for what it means", st.Small, st.SmallD);
             }
 
-            if (tipKind >= 0) TipBox.Draw(MakeTip(tipKind, tipId), tipAnchor, new Rect(0, 0, Screen.width / sc, Screen.height / sc), Settings.NumberSize.Value / 14f);
             GUI.matrix = saved;
+            st.Flush();
+            if (tipKind >= 0)
+            {
+                var ta = new Rect(tipAnchor.x * sc, tipAnchor.y * sc, tipAnchor.width * sc, tipAnchor.height * sc);
+                TipBox.Draw(MakeTip(tipKind, tipId), ta, new Rect(0, 0, Screen.width, Screen.height), Settings.NumberSize.Value / 14f * sc);
+            }
         }
 
         // The game's hazard stripe bracket on the left edge of a header, once the sprite has been found.
@@ -422,7 +428,7 @@ namespace DamageTracker
                 if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "crit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
                 for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = "Damage over time: the ticks of a status, grouped by damage type. The status panel shows who applied them.";
-                else if (s.Kind == Kind.Hazard) t.Note = "Damage to enemies from the map, exploders or the supply pod, counted as the health it took off them.";
+                else if (s.Kind == Kind.Hazard) EnvTip(t, s);
                 return t;
             }
             var sr = SRows[id];
@@ -435,6 +441,28 @@ namespace DamageTracker
             if (src.Frozen > 0) t.Row(Fmt.Num(src.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
             t.Note = "Bar length follows " + (byRate ? "applications per second" : "total applications") + ". Its colors split it by status, each in its damage type's color.";
             return t;
+        }
+
+        // An environment row's parts (Biome Hazards: plant, icicle and so on) and what the row counts.
+        private static readonly List<KeyValuePair<string, double>> PartList = new();
+
+        public static void EnvTip(TipData t, SourceRec s)
+        {
+            if (s.Parts != null && (s.Parts.Count > 1 || (s.Parts.Count == 1 && !s.Parts.ContainsKey(s.Name))))
+            {
+                PartList.Clear();
+                foreach (var p in s.Parts) if (p.Value >= 1) PartList.Add(p);
+                PartList.Sort((a, b) => b.Value.CompareTo(a.Value));
+                foreach (var p in PartList) t.Row(Fmt.Num(p.Value), p.Key, ChipIcon(s), Txt.Dim);
+            }
+            switch (s.Name)
+            {
+                case "Exploders": t.Note = "What exploders did to other enemies when they blew up, as the health it took off them. An exploder going off is not counted as damage to itself."; break;
+                case "Biome Hazards": t.Note = "Map hazards hurting enemies: explosive plants and spores, falling icicles, twisters, hot rocks, red vines. Counted as the health they took off."; break;
+                case "Supply Pod": t.Note = "Enemies hit by the supply pod landing. An enemy it kills outright counts the health it had left."; break;
+                default: t.Note = "Damage to enemies the game did not credit to a weapon, counted as the health it took off them. The debug log says what was going on when it happened."; break;
+            }
+            t.Note += " Part of the run total here, which the game's own end screen leaves out.";
         }
 
         public static string KindName(Kind k)

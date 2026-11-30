@@ -78,6 +78,18 @@ namespace DamageTracker
                 sb.Append(",\"h\":").Append(s.Hits).Append(",\"cr\":").Append(s.Crits).Append(",\"su\":").Append(s.Supers);
                 sb.Append(",\"sk\":").Append(s.Stacks.ToString("0", Inv)).Append(",\"st\":"); Arr(sb, s.Status);
                 sb.Append(",\"ty\":"); Arr(sb, s.Dmg);
+                if (s.Parts != null && s.Parts.Count > 0)
+                {
+                    sb.Append(",\"pa\":{");
+                    bool first = true;
+                    foreach (var p in s.Parts)
+                    {
+                        if (!first) sb.Append(',');
+                        first = false;
+                        sb.Append('"').Append(Esc(p.Key)).Append("\":").Append(p.Value.ToString("0", Inv));
+                    }
+                    sb.Append('}');
+                }
                 sb.Append(",\"fz\":").Append(s.Frozen.ToString("0", Inv)).Append('}');
             }
             sb.Append("],\"samples\":[");
@@ -147,6 +159,11 @@ namespace DamageTracker
                 };
                 Fill(s.GetProperty("st"), rec.Status);
                 if (s.TryGetProperty("ty", out var ty)) Fill(ty, rec.Dmg);
+                if (s.TryGetProperty("pa", out var pa))
+                {
+                    rec.Parts = new Dictionary<string, double>();
+                    foreach (var p in pa.EnumerateObject()) rec.Parts[p.Name] = p.Value.GetDouble();
+                }
                 rec.Frozen = s.TryGetProperty("fz", out var sfz) ? sfz.GetDouble() : rec.Status[6];
                 r.Sources.Add(rec);
             }

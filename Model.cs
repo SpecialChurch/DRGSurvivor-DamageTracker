@@ -24,6 +24,7 @@ namespace DamageTracker
         public double[] Dmg = new double[6];    // damage split by damage type, for the colored bars
         public double Frozen;                   // enemies this source froze
         public double Stacks, StackRate;        // the game's exact totals for this weapon
+        public Dictionary<string, double> Parts; // what an environment source is made of (Biome Hazards: plant, icicle...)
 
         // live only
         public List<WeaponHandler> Live;
@@ -35,6 +36,8 @@ namespace DamageTracker
         public double Carry;                        // the hooks ahead of the game in the last frame, see Tracker.Settle
         public int CarryFrame = -9;
         public bool InFrame;
+        public double[] HitType = new double[6];    // damage of this weapon's hits by the type each hit had, see Tracker.HitStart
+        public double HitTypeSum;
     }
 
     internal sealed class Sample
