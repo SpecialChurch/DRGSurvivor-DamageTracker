@@ -38,7 +38,7 @@ namespace DamageTracker
         private static double LooseFrozen;
 
         // Counts how often each hook ran, so the log shows which ones never fire in a given run.
-        public enum Hk { Bonk, Mine, Collision, ShieldBelt, DodgeZone, DamageZone, StatusOnDamage, Shrapnel, Volley, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
+        public enum Hk { Bonk, Mine, Collision, Artifact, ZoneInit, ZoneTick, ProjFired, ProjHit, StatusCtx, BoscoEquip, ArtifactEquipped, Spread, Freeze }
         public static readonly int[] Hits = new int[Enum.GetValues(typeof(Hk)).Length];
         public static void Hit(Hk h) { Hits[(int)h]++; Perf.FrameHooks++; }
         private static readonly HashSet<(string, string, string)> Logged = new();
@@ -129,6 +129,7 @@ namespace DamageTracker
             ByPtr.Clear();
             Ignored.Clear();
             meleeSrc = null;
+            Hooks.NewRun();
             Perf.Note("run start");
             Clock = 0f;
             nextSample = 0f;
@@ -152,6 +153,7 @@ namespace DamageTracker
                 EnvReport(r);
                 TypeReport(r);
                 LogHooks("Run end hook counts");
+                Plugin.L.LogInfo(Hooks.SharedReport());
                 Plugin.L.LogInfo(Perf.Report());
                 var errs = Guard.Report();
                 if (errs.Length > 0) Plugin.L.LogInfo(errs);
@@ -196,13 +198,16 @@ namespace DamageTracker
             if (hitDepth > 0 && hitDepth <= HitStack.Length) HitStack[hitDepth - 1].Player = true;
             else if (EnvPending.Count > 0) CancelEnv(a);
             if (s == 1) Bump(ref Dot[t], Names.Damage[t] + " DoT", Kind.Dot, t, Names.DamageColor[t], d);
-            else if (s >= 4 && s <= 8)
+            else if (s >= 4)
             {
-                EnvAdd(Names.Hazard[s], d, t);
+                // Not one of the four weapon sources (projectile, status, explosion, ground zone): the map, named from
+                // the game's own damage source.
+                EnvAdd(HazardName(a.DamageSource) ?? "Environment", d, t);
                 HazLedger[t] += d;
             }
             else if (Ctx != null)
             {
+                Use(Ctx);
                 Ctx.Total += d;
                 Ctx.Dmg[t] += d;   // the ledger knows the real type, so artifacts split exactly
                 ctxSum += d;
@@ -408,12 +413,24 @@ namespace DamageTracker
             return name;
         }
 
-        // The game's own name for damage that comes from the map itself.
+        // The game's own name for damage that comes from the map itself: any damage source that is not one of the four
+        // weapon ones. Known ones have a fixed name (so both routes match the feature hooks' names); any other is named
+        // from the game's value, so a source a later update adds still gets a row of its own.
+        private static readonly Dictionary<EDamageSource, string> SourceNames = new();
+
         private static string HazardName(EDamageSource s)
         {
             int i = Names.Src(s);
-            if (i >= 4 && i <= 8) return Names.Hazard[i];
-            return s == EDamageSource.WIND ? "Wind" : null;
+            if (i < 4) return null;
+            if (i < Names.Hazard.Length && Names.Hazard[i].Length > 0) return Names.Hazard[i];
+            if (!SourceNames.TryGetValue(s, out var n))
+            {
+                // A two letter biome code in front ("HB_", "GS_") is dropped: "WIND" to "Wind", "XY_SAND_STORM" to "Sand Storm".
+                string raw = s.ToString();
+                if (raw.Length > 3 && raw[2] == '_') raw = raw.Substring(3);
+                SourceNames[s] = n = Title(raw);
+            }
+            return n;
         }
 
         // "SANDBLASTED_CORRIDORS" to "Sandblasted Corridors".
@@ -504,16 +521,26 @@ namespace DamageTracker
         // it and leaves afterwards, and damage reported in between is credited to that source. Ground
         // zones and projectiles an artifact creates are remembered so their later damage is too.
 
+        // A source entered around code (melee, an artifact). It joins the run's list the first time something is credited
+        // to it (Use), so an artifact that only buffs or heals never shows up as an empty row.
         private static SourceRec CtxSource(string name, Kind kind, int type)
         {
             if (Run == null) return null;
             if (!CtxByName.TryGetValue(name, out var s))
             {
-                s = Add(name, kind, type >= 0 ? Names.DamageColor[type] : new Color(0.7f, 0.6f, 0.85f), type);
+                s = new SourceRec { Name = name, Kind = kind, Color = type >= 0 ? Names.DamageColor[type] : new Color(0.7f, 0.6f, 0.85f), Type = type, Unlisted = true };
                 CtxByName[name] = s;
-                if (Settings.DebugLog.Value) Plugin.L.LogInfo("Source hooked: " + name + " (" + kind + ")");
             }
             return s;
+        }
+
+        private static void Use(SourceRec s)
+        {
+            if (!s.Unlisted || Run == null) return;
+            s.Unlisted = false;
+            s.First = Clock;
+            Run.Sources.Add(s);
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Source credited: " + s.Name + " (" + s.Kind + ")");
         }
 
         public static void Enter(SourceRec s)
@@ -568,19 +595,6 @@ namespace DamageTracker
             SourceRec s = null;
             if (ProjOwner.Count > 0 && ProjOwner.TryGetValue(p.Pointer, out s)) projCredit++;
             Enter(s ?? Ctx);
-        }
-
-        private static IntPtr driverCheckedFor;
-        private static bool driver;
-
-        public static bool IsDriver(Player p)
-        {
-            if (p.Pointer != driverCheckedFor)
-            {
-                driverCheckedFor = p.Pointer;
-                try { driver = p.GetComponent<DriverPlayerMovement>() != null; } catch (Exception) { driver = false; }
-            }
-            return driver;
         }
 
         private static void Bump(ref SourceRec slot, string name, Kind kind, int type, Color color, double d)
@@ -798,7 +812,7 @@ namespace DamageTracker
                 }
                 return;
             }
-            if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type)) { Place(Ctx, type, disp, raw); return; }
+            if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type)) { Use(Ctx); Place(Ctx, type, disp, raw); return; }
             // A map feature's code, or a hit by one (an exploder blowing up), applying it.
             string env = EnvCtx ?? (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player ? HitStack[hitDepth - 1].Name : null);
             if (env != null) { Place(EnvSource(env), type, disp, raw); return; }
@@ -1017,7 +1031,7 @@ namespace DamageTracker
             r.Frozen++;
             var s = StatusCtx != null ? Weapon(StatusCtx) : null;
             if (s != null) s.Frozen++;
-            else if (Ctx != null) Ctx.Frozen++;
+            else if (Ctx != null) { Use(Ctx); Ctx.Frozen++; }
             else if (EnvCtx != null) EnvSource(EnvCtx).Frozen++;
             else if (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player) EnvSource(HitStack[hitDepth - 1].Name).Frozen++;
             else { LooseFrozen++; Trace(6, 0); }
@@ -1066,6 +1080,8 @@ namespace DamageTracker
             bossPtr = IntPtr.Zero;
             Event("boss", "Boss killed");
         }
+
+        public static StatusFrame CurrentStatus() => new StatusFrame { Ctx = StatusCtx, Other = StatusOther };
 
         public static StatusFrame PushStatus(WeaponHandler h, bool other)
         {

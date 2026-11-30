@@ -131,7 +131,7 @@ namespace DamageTracker
         // The chip on the left of a row: the damage type's icon, or the melee, hazard or untracked symbol.
         public static Icon ChipIcon(SourceRec s)
         {
-            if (s.Name == "Default Melee") return Icons.Get(Ico.Melee);
+            if (s.Kind == Kind.Direct) return Icons.Get(Ico.Melee);
             if (s.Kind == Kind.Hazard) return Icons.Get(Ico.Threat);
             if (s.Kind == Kind.Untracked) return Icons.Get(Ico.Info);
             return Icons.Type(s.Type) ?? Icons.Get(Ico.Info);

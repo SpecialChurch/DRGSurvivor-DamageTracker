@@ -25,6 +25,7 @@ namespace DamageTracker
         public double Frozen;                   // enemies this source froze
         public double Stacks, StackRate;        // the game's exact totals for this weapon
         public Dictionary<string, double> Parts; // what an environment source is made of (Biome Hazards: plant, icicle...)
+        public bool Unlisted;                   // a melee or artifact source not credited with anything yet, see Tracker.Use
 
         // live only
         public List<WeaponHandler> Live;
@@ -107,12 +108,13 @@ namespace DamageTracker
         {
             switch (t)
             {
+                case EDamageType.KINETIC: return 0;
                 case EDamageType.CRYO: return 1;
                 case EDamageType.FIRE: return 2;
                 case EDamageType.ACID: return 3;
                 case EDamageType.PLASMA: return 4;
                 case EDamageType.ELECTRICAL: return 5;
-                default: return 0;
+                default: Unknown("damage type", (int)t, "counted as Kinetic"); return 0;
             }
         }
 
@@ -129,7 +131,8 @@ namespace DamageTracker
                 case EDamageSource.MC_HOTROCK: return 6;
                 case EDamageSource.MUTATOR: return 7;
                 case EDamageSource.GS_FALLINGICICLE: return 8;
-                default: return 9;
+                case EDamageSource.WIND: return 9;
+                default: Unknown("damage source", (int)s, "counted as environment"); return 9;
             }
         }
 
@@ -148,14 +151,24 @@ namespace DamageTracker
         {
             switch (s)
             {
+                case EStatusEffect.NONE: return 0;
                 case EStatusEffect.SLOW: return 1;
                 case EStatusEffect.STUN: return 2;
                 case EStatusEffect.BURN: return 3;
                 case EStatusEffect.ELECTROCUTE: return 4;
                 case EStatusEffect.CORRODE: return 5;
                 case EStatusEffect.FROZEN: return 6;
-                default: return 0;
+                default: Unknown("status", (int)s, "not counted"); return 0;
             }
+        }
+
+        // A value of a game enum the tables here do not know, from a game update. Logged once per value, so a new
+        // damage type, source or status shows up in the log instead of being folded in silently.
+        private static readonly HashSet<string> UnknownSeen = new();
+
+        private static void Unknown(string what, int value, string handling)
+        {
+            if (UnknownSeen.Add(what + value)) Plugin.L.LogWarning("Unknown " + what + " " + value + " from the game, " + handling + ". The mod needs updating for it.");
         }
     }
 

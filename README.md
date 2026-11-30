@@ -32,15 +32,15 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 
 ### How Non-Native Damage Tracking Is Sourced
 - **Bosco:** everything Bosco does goes to one "Bosco" source.
-- **Default Melee:** covers all _default_ melee damage, so the pickaxe hits, punches, and Demolisher's Rockdozer.
-- **Artifacts:** artifacts will attempt to source properly, but the mod must build a case for each one to track properly if it deals any direct damage or status application (shield belts, dodge zones, ground zones, shrapnel and similar).
-- **Anything unclaimed so far:** goes to "Other sources" until they have support added to the mod.
+- **Default Melee:** damage the game reports while the player's own bonk, mine or collision code runs, for every class: pickaxe hits, punches, and the Driver's ram (Demolisher's Rockdozer).
+- **Artifacts:** every artifact is hooked the same way, trigger artifacts (the game's `AbstractArtifactTrigger`) and class artifacts alike. While an artifact's code runs, the damage, statuses and freezes in it, and the ground zones and projectiles it creates, go to that artifact under the name in its own data. An artifact only gets a row once something is credited to it, so ones that only buff or heal don't show up.
+- **Anything unclaimed so far:** goes to "Other sources".
 - **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted as the health it took off the enemy, on one of three rows:
   - **Exploders:** other enemies caught when an exploder blows up, all three kinds (cryo included). The blast reaches them a moment later from a coroutine, which is hooked along with the explosion itself. The exploder's own death isn't counted.
   - **Biome Hazards:** explosive plants and spores, falling icicles, desert twisters, hot rocks, red vines and toxic fumes. The tooltip and the run file keep each one's share.
   - **Supply Pod:** enemies hit by the pod landing. Ones it kills outright count the health they had left.
 
-  Rarer cases get their own row: Enemies (any other enemy hurting enemies), Mutators, and Environment for anything not named yet, which the debug log describes so it can be. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
+  Rarer cases get their own row: Enemies (any other enemy hurting enemies), Mutators, and Environment for anything not named yet, which the debug log describes so it can be. Damage the game reports as the player's but with a map damage source (anything other than projectile, status, explosion or ground zone) goes to Biome Hazards under the game's name for that source, so a source a game update adds still lands there. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
 
 ## Run Review
 Opens on the end screen, or with F8 from the menu. Two pages, switched with the tabs at the top or Tab.
@@ -131,10 +131,12 @@ The game's interop assembly is just stubs, so its logic can't be read. The mod p
 - Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
 - Weapon totals and DPS come straight from the game's weapon tracking.
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
-- Map features and exploders are hooked by name search: their own methods, and the body of any coroutine named after one. The search skips property accessors, the compiler's closure classes, and any method whose compiled code is under 64 bytes or calls nothing. The game's build merges identical small functions across the whole game, so a hook on a one line lambda runs for every function with the same code. In 0.5.5 the exploder's `Explode()`, which compiles to a few instructions shared with other game code, was hooked and the game stayed on a black screen. The debug log lists what each search hooked (`Map feature hooks on ...`), warns about anything it left out, and lists any hooked method, explicit ones included, whose code is small enough to be shared.
+- The game's build merges functions that compile to the same code, across the whole game, so a hook can be called from other classes' methods. Every hook that gets an object checks that it really is the hooked class (or a subclass) and ignores the call if not. The first ignored call per hook is logged with the class it came from, and the run end log counts them. 0.5.4's nonsense hazard level and missing biome most likely came from the threat counter's `Inject` hook running for another class.
+- Map features, exploders and artifacts are hooked by search rather than one by one: their own methods (by name for map features, all of them for artifacts) and the body of any coroutine they run. The search skips property accessors, the compiler's closure classes, any method whose compiled code is under 64 bytes or calls nothing, and any whose code sits more than 256 KB from the rest of its class's. The game's code is laid out class by class, and a merged function's one copy stays in whichever class's stretch the linker kept it. In 0.5.5 the exploder's `Explode()`, a few instructions shared with other game code, was hooked and the game stayed on a black screen. The debug log lists what each search hooked (`Map feature hooks on ...`, `Artifact hooks: ...`), warns about anything it left out, and lists any hooked method, explicit ones included, whose code is small enough to be shared.
 - Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon comes from its hits: the weapon's damage call names the enemy, and the hit on that enemy right after carries the type. Until a weapon has a paired hit, its growth goes to the type its handler lists. The debug log compares the result against the game's per type totals (`typeCheck`).
 - HUD text is collected while the panel draws and then drawn in screen pixels, with fonts built at the HUD's scale. Drawn under the scale matrix it came out stretched and blurry, and a shadow offset landed between pixels. The shadow or outline is eight copies one ring of whole pixels out.
-- Enemies frozen are counted when an enemy goes from not frozen to frozen, watched in three places in the game's status code, with a short per-enemy window so one freeze isn't counted twice.
+- Enemies frozen are counted when an enemy goes from not frozen to frozen. The game compiled `DoFreeze` into its callers, so a freeze can start inside `Apply`, `AttemptFreeze` or `DoFreeze`, and those calls nest. The outermost call on an enemy notes whether it was frozen when it began and counts a freeze at its end if it is now. The frozen state's coroutine (`IEFrozen`) starting outside those counts too. There is no time window, so an enemy that thaws and freezes again counts again.
+- The tables that turn the game's damage types, damage sources and statuses into the mod's own log a warning once for any value they don't know, instead of folding it into Kinetic or nothing without a word.
 - Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They're looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it doesn't hitch. Each one found is logged as `Icon X = game sprite Y`. Weapon and artifact icons picked up during a run are copied on the graphics card only, since reading them back stalled the frame for 20 to 25 ms.
 
 ## Debug Log
@@ -153,10 +155,14 @@ Status and threat lines:
 - `... with no known source at ...` and `Environment damage with no known cause at ...` describe a sample of unclaimed statuses, freezes and environment hits: the hit in progress (enemy, damage source and type) and whose code was running. Unity's call stacks come back empty in this game build, so this replaced them in 0.5.5.
 - `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter.
 
+Hook lines:
+- `Hook on X was called for a Y` the first time a hook is reached from another class's code, and `Hook calls ignored as not the hooked class` with the counts at the end of a run.
+- `Artifact hooks: N methods on M artifacts` at start, `Artifact X` the first time each one runs, and `Source credited: X` when a melee or artifact source first gets something.
+- `Unknown damage type / damage source / status N` if a game update adds a value the mod doesn't know.
+
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
-- Some artifact and class ability hooks are written but haven't been confirmed in play. The debug log lists the ones that haven't fired yet.
-- The Exploders row and the per-hit weapon type split are new in 0.5.5 and not checked in play yet. In 0.5.4 most environment damage showed as plain "Environment"; the exploder hooks should claim it.
+- The universal artifact hook, the hook class check and the new freeze counting are new in 0.5.7, and the Exploders row and per-hit weapon type split in 0.5.5. None of these have been checked in play yet.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing

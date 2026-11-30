@@ -4,11 +4,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Assets.Scripts;
 using Assets.Scripts.SkillSystem;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
 using EGameState = GameController.EGameState;
 
 namespace DamageTracker
@@ -27,6 +30,7 @@ namespace DamageTracker
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
             }
+            PatchArtifacts();
             if (Settings.DebugLog.Value) NativeCode.Report(harmony);
         }
 
@@ -40,12 +44,6 @@ namespace DamageTracker
             {
                 harmony.CreateClassProcessor(typeof(ZoneTick)).Patch();
                 Plugin.L.LogInfo("Ground zone tick hook applied");
-                if (Settings.DebugLog.Value)
-                {
-                    var names = new List<string>();
-                    foreach (var m in AccessTools.GetDeclaredMethods(typeof(GroundZone))) names.Add(m.Name);
-                    Plugin.L.LogInfo("GroundZone methods: " + string.Join(", ", names));
-                }
             }
             catch (Exception e) { Plugin.L.LogWarning("Hook ZoneTick failed: " + e.Message); }
         }
@@ -65,28 +63,101 @@ namespace DamageTracker
                 if (Array.IndexOf(names, m.Name) >= 0) yield return m;
         }
 
-        // An artifact's display name, read from the game once per artifact. Each artifact hook enters its source with
-        // Tracker.EnterArtifact and always pairs that with Tracker.Leave in a Finalizer. Some of these hooks run on every damage
-        // event or enemy death, and reading the title converts a game string each time.
-        private static readonly Dictionary<IntPtr, string> DataNames = new();
-
-        private static string NameOf(ASkillData data, string fallback)
-        {
-            if (data == null) return fallback;
-            if (DataNames.TryGetValue(data.Pointer, out var name)) return name;
-            name = fallback;
-            try
-            {
-                if (!string.IsNullOrEmpty(data.Title)) name = data.Title;
-                Icons.Remember(name, data.Icon);
-            }
-            catch (Exception) { }
-            DataNames[data.Pointer] = name;
-            return name;
-        }
-
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
 
+        // For the run end log: hook calls that were ignored because the object was not the hooked class.
+        public static string SharedReport() => Real.Report();
+
+        // The game reuses objects between runs, so what was learned about one is dropped.
+        public static void NewRun() => Artifacts.Forget();
+
+        // ---- hooks on shared code -----------------------------------------------------------------
+        // The game's build merges functions that compile to the same code, so a hook can be called from methods of other
+        // classes. Every hook with an object checks it is the class it hooked (or a subclass) before doing anything, and
+        // ignores the call otherwise. The first ignored call per hook is logged with the class it came from, and the run
+        // end log counts them. A hook that runs code on the wrong object reads garbage: 0.5.4's nonsense hazard level and
+        // missing biome most likely came from the threat counter's Inject hook being called for another class.
+        //
+        // Single target hooks check with Is<T>. Hooks with many targets register their classes through For(key, ...) in
+        // TargetMethods and check with Is(obj, key).
+        private static class Real
+        {
+            private sealed class Check
+            {
+                public string Name;
+                public readonly List<IntPtr> Want = new();
+                public readonly HashSet<IntPtr> Ok = new(), Bad = new();
+                public long Ignored;
+            }
+
+            private static readonly Dictionary<string, Check> ByKey = new();
+            private static readonly List<Check> All = new();
+
+            private static class Of<T> where T : Il2CppObjectBase
+            {
+                public static readonly Check C = Make(typeof(T).Name, new[] { typeof(T) });
+            }
+
+            private static Check Make(string name, IEnumerable<Type> types)
+            {
+                var c = new Check { Name = name };
+                foreach (var t in types)
+                {
+                    IntPtr k = IntPtr.Zero;
+                    try { k = Il2CppClassPointerStore.GetNativeClassPointer(t); } catch (Exception) { }
+                    if (k != IntPtr.Zero && !c.Ok.Contains(k)) { c.Want.Add(k); c.Ok.Add(k); }
+                }
+                lock (All) All.Add(c);
+                return c;
+            }
+
+            public static IEnumerable<MethodBase> For(string key, IEnumerable<MethodBase> methods)
+            {
+                var list = new List<MethodBase>(methods);
+                var types = new List<Type>();
+                foreach (var m in list) if (m.DeclaringType != null && !types.Contains(m.DeclaringType)) types.Add(m.DeclaringType);
+                ByKey[key] = Make(key, types);
+                return list;
+            }
+
+            public static bool Is<T>(object o) where T : Il2CppObjectBase => Is(o, Of<T>.C);
+
+            public static bool Is(object o, string key) => Is(o, ByKey.TryGetValue(key, out var c) ? c : null);
+
+            private static bool Is(object o, Check c)
+            {
+                if (c == null || c.Want.Count == 0) return o != null;
+                if (o is not Il2CppObjectBase b) return false;
+                IntPtr k;
+                try { k = Marshal.ReadIntPtr(b.Pointer); } catch (Exception) { return false; }   // an IL2CPP object starts with its class
+                if (c.Ok.Contains(k)) return true;
+                if (k != IntPtr.Zero && !c.Bad.Contains(k))
+                {
+                    foreach (var w in c.Want)
+                        if (IL2CPP.il2cpp_class_is_assignable_from(w, k)) { c.Ok.Add(k); return true; }
+                    c.Bad.Add(k);
+                }
+                if (c.Ignored++ == 0)
+                    Plugin.L.LogWarning("Hook on " + c.Name + " was called for a " + ClassName(k) + ": the game shares that code with other methods. Calls like this are ignored.");
+                return false;
+            }
+
+            private static string ClassName(IntPtr k)
+            {
+                try { return k == IntPtr.Zero ? "null object" : Marshal.PtrToStringAnsi(IL2CPP.il2cpp_class_get_name(k)); } catch (Exception) { return "other class"; }
+            }
+
+            public static string Report()
+            {
+                var sb = new System.Text.StringBuilder();
+                lock (All)
+                    foreach (var c in All)
+                        if (c.Ignored > 0) sb.Append(sb.Length > 0 ? ", " : "").Append(c.Name).Append(' ').Append(c.Ignored);
+                return "Hook calls ignored as not the hooked class (shared code): " + (sb.Length > 0 ? sb.ToString() : "none");
+            }
+        }
+
+        // ---- picking hook targets by name -----------------------------------------------------------
         // Hook targets for a map feature or exploder: the type's own methods whose names contain one of the parts, and the
         // body of a coroutine named after one. A coroutine runs later in its own class's MoveNext, which is where an
         // exploder's blast reaches other enemies (IEDelayedFriendlyFire), so the method that only builds it is skipped.
@@ -94,29 +165,46 @@ namespace DamageTracker
         // Small compiled functions are left alone. The game's build merges functions that compile to the same bytes (a
         // method that only sets a field is the same few instructions as hundreds of others), so a hook on one runs for
         // all of them. 0.5.5 hooked the exploder's Explode(), a few instructions living a megabyte away from the rest of
-        // its class's code, and the game sat on a black screen. Every target now has to pass NativeCode.Hookable, and the
+        // its class's code, and the game sat on a black screen. Every target has to pass NativeCode.Hookable, and the
         // compiler's closure classes (lambdas, which are often that small) are not searched. Property accessors are
         // skipped too (they are fields, not code).
         private static IEnumerable<MethodBase> Containing(Type type, params string[] parts)
         {
             var hooked = new List<string>();
+            var list = new List<MethodBase>();
             foreach (var m in AccessTools.GetDeclaredMethods(type))
             {
-                if (!Matches(m.Name, parts) || m.IsSpecialName || m.IsAbstract || m.ContainsGenericParameters) continue;
-                if (m.ReturnType.Name == "IEnumerator") continue;
+                if (!Matches(m.Name, parts) || !Plain(m)) continue;
                 if (!NativeCode.Hookable(m, type.Name)) continue;
                 hooked.Add(m.Name);
-                yield return m;
+                list.Add(m);
             }
-            foreach (var n in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            foreach (var mn in Coroutines(type, parts))
             {
-                if (n.ContainsGenericParameters || !n.Name.Contains("_d__") || !Matches(n.Name, parts)) continue;
-                var mn = AccessTools.DeclaredMethod(n, "MoveNext");
-                if (mn == null || !NativeCode.Hookable(mn, type.Name + "." + n.Name)) continue;
-                hooked.Add(n.Name + ".MoveNext");
-                yield return mn;
+                if (!NativeCode.Hookable(mn, type.Name + "." + mn.DeclaringType.Name)) continue;
+                hooked.Add(mn.DeclaringType.Name + ".MoveNext");
+                list.Add(mn);
             }
             if (Settings.DebugLog.Value) Plugin.L.LogInfo("Map feature hooks on " + type.Name + ": " + (hooked.Count > 0 ? string.Join(", ", hooked) : "none"));
+            return list;
+        }
+
+        // A method that is real code of an object: not static (the hooks check the object), a property accessor,
+        // constructor, abstract or generic method, or one that only builds a coroutine.
+        private static bool Plain(MethodInfo m) =>
+            !m.IsStatic && !m.IsSpecialName && !m.IsAbstract && !m.ContainsGenericParameters && !m.IsConstructor && m.ReturnType.Name != "IEnumerator";
+
+        // The MoveNext of each coroutine the type declares (the compiler's _Name_d__N classes), all of them when no parts
+        // are given.
+        private static IEnumerable<MethodInfo> Coroutines(Type type, string[] parts)
+        {
+            foreach (var n in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (n.ContainsGenericParameters || !n.Name.Contains("_d__")) continue;
+                if (parts != null && parts.Length > 0 && !Matches(n.Name, parts)) continue;
+                var mn = AccessTools.DeclaredMethod(n, "MoveNext");
+                if (mn != null) yield return mn;
+            }
         }
 
         private static bool Matches(string name, string[] parts)
@@ -125,55 +213,108 @@ namespace DamageTracker
             return false;
         }
 
-        // Checks a game method's compiled code before it is hooked by name search. A leaf function (no stack frame, so it
-        // calls nothing) has no unwind entry in the game's DLL and counts as 0 bytes. Anything under MinBytes is the kind
-        // of code the build shares between unrelated methods.
+        // Checks a game method's compiled code before it is hooked by search. Two signs that the build merged it with
+        // other methods (identical code folding, where one copy serves every method that compiled to the same bytes):
+        //   - it is tiny: under MinBytes, or a leaf (no stack frame, so it calls nothing; no unwind entry in the DLL),
+        //   - it sits far from the rest of its class's code. The game's code is laid out class by class, and the one
+        //     copy of a merged function stays wherever the linker kept it, usually in some other class's stretch. The
+        //     exploder's Explode() that caused 0.5.5's black screen was a megabyte away from its class.
         private static class NativeCode
         {
             private const int MinBytes = 64;
+            private const long MaxDistance = 256 * 1024;
 
             [DllImport("kernel32.dll")]
             private static extern IntPtr RtlLookupFunctionEntry(ulong pc, out ulong imageBase, IntPtr history);
 
-            // Debug log: every hooked method whose code is small enough to be shared, explicit hooks included. They have
-            // run fine so far, but a hook there also runs wherever else the game uses the same code.
+            private static readonly Dictionary<Type, long> Centers = new();
+
+            // Debug log: every hooked method whose code is small enough to be shared, explicit hooks included. Those are
+            // still protected by the class check (Real), this says where it may matter.
             public static void Report(Harmony h)
             {
                 var small = new List<string>();
                 foreach (var m in h.GetPatchedMethods())
                 {
-                    int size = Size(m, out _);
+                    int size = Size(Code(m, out _));
                     if (size >= 0 && size < MinBytes) small.Add(m.DeclaringType?.Name + "." + m.Name + " (" + (size == 0 ? "a few instructions" : size + " bytes") + ")");
                 }
                 Plugin.L.LogInfo("Hooked methods with code small enough to be shared: " + (small.Count > 0 ? string.Join(", ", small) : "none"));
             }
 
-            public static bool Hookable(MethodBase m, string owner)
+            // quiet: no warning per skipped method, for searches that skip many small helpers on purpose.
+            public static bool Hookable(MethodBase m, string owner, bool quiet = false)
             {
-                int size = Size(m, out string why);
-                if (size >= MinBytes) return true;
-                // Could not measure: a method the game's own code names is fine, a compiler made one is not risked.
-                if (size < 0 && !m.Name.Contains("b__")) return true;
-                Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + (size < 0 ? why : size == 0 ? "its code is a few instructions" : "its code is " + size + " bytes") + ", which the game can share with other methods");
-                return false;
+                IntPtr code = Code(m, out string why);
+                if (code == IntPtr.Zero)
+                {
+                    // Could not measure: a method the game's own code names is fine, a compiler made one is not risked.
+                    if (!m.Name.Contains("b__")) return true;
+                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + why);
+                    return false;
+                }
+                int size = Size(code);
+                if (size < MinBytes)
+                {
+                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + (size == 0 ? "its code is a few instructions" : "its code is " + size + " bytes") + ", which the game can share with other methods");
+                    return false;
+                }
+                // A coroutine's MoveNext is placed next to the class that runs it.
+                var home = m.DeclaringType != null && m.DeclaringType.IsNested && m.DeclaringType.Name.Contains("_d__") ? m.DeclaringType.DeclaringType : m.DeclaringType;
+                long center = home != null ? Center(home) : 0;
+                long away = center != 0 ? Math.Abs(code.ToInt64() - center) : 0;
+                if (away > MaxDistance)
+                {
+                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": its code is " + away / 1024 + " KB from the rest of " + home.Name + "'s, which is where the game keeps code it shares between classes");
+                    return false;
+                }
+                return true;
             }
 
-            private static int Size(MethodBase m, out string why)
+            // The middle of a class's code: the median address of its methods. 0 when it has too few to tell.
+            private static long Center(Type t)
+            {
+                if (Centers.TryGetValue(t, out long c)) return c;
+                var at = new List<long>();
+                foreach (var m in AccessTools.GetDeclaredMethods(t))
+                {
+                    if (m.IsSpecialName || m.IsAbstract || m.ContainsGenericParameters) continue;
+                    var p = Code(m, out _);
+                    if (p != IntPtr.Zero) at.Add(p.ToInt64());
+                }
+                at.Sort();
+                c = at.Count >= 3 ? at[at.Count / 2] : 0;
+                Centers[t] = c;
+                return c;
+            }
+
+            private static IntPtr Code(MethodBase m, out string why)
             {
                 why = null;
                 try
                 {
                     var f = Il2CppInterop.Common.Il2CppInteropUtils.GetIl2CppMethodInfoPointerFieldForGeneratedMethod(m);
                     var info = f != null ? (IntPtr)f.GetValue(null) : IntPtr.Zero;
-                    if (info == IntPtr.Zero) { why = "no native method found"; return -1; }
+                    if (info == IntPtr.Zero) { why = "no native method found"; return IntPtr.Zero; }
                     var code = Marshal.ReadIntPtr(info);   // an IL2CPP MethodInfo starts with the code pointer
-                    if (code == IntPtr.Zero) { why = "no native code found"; return -1; }
+                    if (code == IntPtr.Zero) why = "no native code found";
+                    return code;
+                }
+                catch (Exception e) { why = "its code could not be checked (" + e.GetType().Name + ")"; return IntPtr.Zero; }
+            }
+
+            // The length of the function at code, from the DLL's unwind table; 0 for a leaf, -1 for no code.
+            private static int Size(IntPtr code)
+            {
+                if (code == IntPtr.Zero) return -1;
+                try
+                {
                     var fn = RtlLookupFunctionEntry((ulong)code.ToInt64(), out _, IntPtr.Zero);
                     if (fn == IntPtr.Zero) return 0;
                     uint begin = (uint)Marshal.ReadInt32(fn), end = (uint)Marshal.ReadInt32(fn, 4);
                     return (int)(end - begin);
                 }
-                catch (Exception e) { why = "its code could not be checked (" + e.GetType().Name + ")"; return -1; }
+                catch (Exception) { return -1; }
             }
         }
 
@@ -184,23 +325,46 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Enemy), "TakeDamage")]
         private static class EnemyHit
         {
-            private static void Prefix(Enemy __instance, long __0, EDamageType __2, EDamageSource __4, Entity __5) { long t = Perf.T(); Tracker.HitStart(__instance, __0, __2, __4, __5); Perf.Add(Sec.Hit, t); }
-            private static void Finalizer(Enemy __instance) { long t = Perf.T(); Tracker.HitEnd(__instance); Perf.Add(Sec.Hit, t); }
+            private static void Prefix(Enemy __instance, long __0, EDamageType __2, EDamageSource __4, Entity __5, out bool __state)
+            {
+                long t = Perf.T();
+                __state = Real.Is<Enemy>(__instance);
+                if (__state) Tracker.HitStart(__instance, __0, __2, __4, __5);
+                Perf.Add(Sec.Hit, t);
+            }
+
+            private static void Finalizer(Enemy __instance, bool __state)
+            {
+                if (!__state) return;
+                long t = Perf.T();
+                Tracker.HitEnd(__instance);
+                Perf.Add(Sec.Hit, t);
+            }
         }
 
         [HarmonyPatch(typeof(Enemy), "Die")]
-        private static class EnemyDie { private static void Prefix(Enemy __instance) { long t = Perf.T(); Tracker.Killed(__instance); Perf.Add(Sec.Hit, t); } }
+        private static class EnemyDie
+        {
+            private static void Prefix(Enemy __instance)
+            {
+                long t = Perf.T();
+                if (Real.Is<Enemy>(__instance)) Tracker.Killed(__instance);
+                Perf.Add(Sec.Hit, t);
+            }
+        }
 
         // Map features that hurt enemies. While their code runs, damage, outright kills, statuses and freezes that are not the
         // player's go to the feature's name, a part of the Biome Hazards row (Supply Pod and Exploders have rows of their own,
         // see Tracker.EnvGroup). The names match the game's own damage source names where there is one (Falling Icicle, Hot
-        // Rock, Red Vine), so both routes land on the same part. A feature missing from this list is still counted, as
-        // "Environment", with what was going on at the time in the log.
+        // Rock, Red Vine), so both routes land on the same part. A feature missing from this list is still counted, by the
+        // hit hook above, under the game's damage source name or as "Environment", with what was going on in the log.
+        private static string EnterEnv(object o, string key, string name) => Real.Is(o, key) ? Tracker.EnterEnv(name) : Tracker.EnvCtx;
+
         [HarmonyPatch]
         private static class EnvSupplyPod
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(SupplyPod), "HandleLanding");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Supply Pod");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvSupplyPod), Containing(typeof(SupplyPod), "HandleLanding"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvSupplyPod), "Supply Pod");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
@@ -211,68 +375,78 @@ namespace DamageTracker
         [HarmonyPatch]
         private static class EnvExploder
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosionWeaponHandler), "ActivateWeapon", "Explode", "FriendlyFire");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Exploders");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvExploder), Containing(typeof(ExplosionWeaponHandler), "ActivateWeapon", "Explode", "FriendlyFire"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvExploder), "Exploders");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvExplosivePlant
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(ExplosivePlant), "Explode");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Explosive Plant");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvExplosivePlant), Containing(typeof(ExplosivePlant), "Explode"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvExplosivePlant), "Explosive Plant");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvExplosiveSpore
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.ExplosiveSpore), "Explode");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Explosive Spore");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvExplosiveSpore), Containing(typeof(Assets.Scripts.LevelGeneration.ExplosiveSpore), "Explode"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvExplosiveSpore), "Explosive Spore");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvFallingIcicle
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.GlacialStrataFallingIcicle), "OnLand");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Falling Icicle");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvFallingIcicle), Containing(typeof(Assets.Scripts.LevelGeneration.GlacialStrataFallingIcicle), "OnLand"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvFallingIcicle), "Falling Icicle");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvDesertTwister
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.DesertTwisterSystem), "TickDamage");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Desert Twister");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvDesertTwister), Containing(typeof(Assets.Scripts.LevelGeneration.DesertTwisterSystem), "TickDamage"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvDesertTwister), "Desert Twister");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvHotRock
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.HotRockSystem), "Tick");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Hot Rock");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvHotRock), Containing(typeof(Assets.Scripts.LevelGeneration.HotRockSystem), "Tick"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvHotRock), "Hot Rock");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         [HarmonyPatch]
         private static class EnvRedVine
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Containing(typeof(Assets.Scripts.LevelGeneration.RedVineSystem), "Tick");
-            private static void Prefix(out string __state) => __state = Tracker.EnterEnv("Red Vine");
+            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvRedVine), Containing(typeof(Assets.Scripts.LevelGeneration.RedVineSystem), "Tick"));
+            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvRedVine), "Red Vine");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         // ---- run state, damage ledger, crits ------------------------------------------------
+        // The static event triggers below take no object (or only plain values) and cannot be checked by class. They are
+        // sizeable functions that read their own event fields, which is not code the build merges.
 
         [HarmonyPatch(typeof(GameController), "UpdateGameState")]
-        private static class State { private static void Postfix(EGameState __0) => Tracker.OnState(__0); }
+        private static class State
+        {
+            private static void Postfix(GameController __instance, EGameState __0) { if (Real.Is<GameController>(__instance)) Tracker.OnState(__0); }
+        }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnPlayerDamageDone")]
         private static class DamageDone
         {
-            private static void Prefix(PlayerDamageDoneArgs __0) { long t = Perf.T(); Tracker.Damage(__0); Perf.Add(Sec.Damage, t); }
+            private static void Prefix(CoreStatTracker __instance, PlayerDamageDoneArgs __0)
+            {
+                long t = Perf.T();
+                if (Real.Is<CoreStatTracker>(__instance)) Tracker.Damage(__0);
+                Perf.Add(Sec.Damage, t);
+            }
         }
 
         // ---- milestones on the review timeline ------------------------------------------------
@@ -284,13 +458,13 @@ namespace DamageTracker
         private static class ObjectiveDone
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(LevelObjectiveTracker), "OnObjectiveCompleted");
-            private static void Postfix() => Tracker.Event("objective", "Objective complete");
+            private static void Postfix(object __instance) { if (Real.Is<LevelObjectiveTracker>(__instance)) Tracker.Event("objective", "Objective complete"); }
         }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
         private static class BossSpawned
         {
-            private static void Postfix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __0)
+            private static void Postfix(Il2CppObjectBase __0)
             {
                 Tracker.Event("boss", "Boss spawned");
                 try { Tracker.BossSpawnedBy(__0); } catch (Exception) { }
@@ -298,7 +472,7 @@ namespace DamageTracker
         }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerEnemyDeath")]
-        private static class EnemyDeath { private static void Postfix(EnemyDeathArgs __0) => Tracker.EnemyDied(__0); }
+        private static class EnemyDeath { private static void Postfix(EnemyDeathArgs __0) { if (Real.Is<EnemyDeathArgs>(__0)) Tracker.EnemyDied(__0); } }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerDropPodLanded")]
         private static class PodLanded { private static void Postfix() => Tracker.Event("pod", "Drop pod landed"); }
@@ -307,7 +481,10 @@ namespace DamageTracker
         private static class PodEntered { private static void Postfix() => Tracker.Event("pod", "Entered the drop pod"); }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnThreatLevel")]
-        private static class ThreatLevel { private static void Prefix(int __0) => Tracker.Threat(__0); }
+        private static class ThreatLevel
+        {
+            private static void Prefix(CoreStatTracker __instance, int __0) { if (Real.Is<CoreStatTracker>(__instance)) Tracker.Threat(__0); }
+        }
 
         // The game's threat counter, read every frame, and the run settings it is given, read once per run for the mission
         // type, biome and hazard level. Awake covers a counter that is created without being injected.
@@ -316,32 +493,46 @@ namespace DamageTracker
         {
             private static void Postfix(MinionGrower __instance, RunSettingsManager __2)
             {
+                if (!Real.Is<MinionGrower>(__instance)) return;
                 Tracker.Grower = __instance;
-                if (__2 != null) Tracker.RunSettings = __2;
+                if (Real.Is<RunSettingsManager>(__2)) Tracker.RunSettings = __2;
             }
         }
 
         [HarmonyPatch(typeof(MinionGrower), "Awake")]
-        private static class GrowerAwake { private static void Postfix(MinionGrower __instance) => Tracker.Grower = __instance; }
+        private static class GrowerAwake
+        {
+            private static void Postfix(MinionGrower __instance) { if (Real.Is<MinionGrower>(__instance)) Tracker.Grower = __instance; }
+        }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnCoreRunStarted")]
-        private static class CoreStarted { private static void Postfix() => Tracker.EnsureRun(); }
+        private static class CoreStarted
+        {
+            private static void Postfix(CoreStatTracker __instance) { if (Real.Is<CoreStatTracker>(__instance)) Tracker.EnsureRun(); }
+        }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnArtifactEquipped")]
         private static class ArtifactEquipped
         {
-            private static void Prefix(PlayerArtifactEquippedArgs __0)
+            private static void Prefix(CoreStatTracker __instance, PlayerArtifactEquippedArgs __0)
             {
+                if (!Real.Is<CoreStatTracker>(__instance)) return;
                 H(Tracker.Hk.ArtifactEquipped);
                 try { Tracker.Event("artifact", "Artifact: " + __0.ArtifactSkillData.Title); } catch (Exception) { }
             }
         }
 
         [HarmonyPatch(typeof(RunStateManager), "Inject")]
-        private static class RsmInject { private static void Postfix(RunStateManager __instance) => Tracker.Rsm = __instance; }
+        private static class RsmInject
+        {
+            private static void Postfix(RunStateManager __instance) { if (Real.Is<RunStateManager>(__instance)) Tracker.Rsm = __instance; }
+        }
 
         [HarmonyPatch(typeof(RunStateManager), "OnCoreRunStarted")]
-        private static class RsmStarted { private static void Postfix(RunStateManager __instance) => Tracker.Rsm = __instance; }
+        private static class RsmStarted
+        {
+            private static void Postfix(RunStateManager __instance) { if (Real.Is<RunStateManager>(__instance)) Tracker.Rsm = __instance; }
+        }
 
         [HarmonyPatch(typeof(CombatUtils), "GetIsCrit")]
         private static class IsCrit
@@ -355,94 +546,170 @@ namespace DamageTracker
         private static class TotalDamage
         {
             private static void Prefix() => Tracker.RollSuper = false;
-            private static void Postfix(WeaponHandler __instance, bool __0, Enemy __1) { long t = Perf.T(); Tracker.WeaponRoll(__instance, __0, __1); Perf.Add(Sec.Roll, t); }
+            private static void Postfix(WeaponHandler __instance, bool __0, Enemy __1)
+            {
+                long t = Perf.T();
+                if (Real.Is<WeaponHandler>(__instance)) Tracker.WeaponRoll(__instance, __0, __1);
+                Perf.Add(Sec.Roll, t);
+            }
         }
 
         [HarmonyPatch(typeof(WeaponHandler), "Init")]
-        private static class WeaponInit { private static void Postfix(WeaponHandler __instance) => Tracker.Weapon(__instance); }
+        private static class WeaponInit
+        {
+            private static void Postfix(WeaponHandler __instance) { if (Real.Is<WeaponHandler>(__instance)) Tracker.Weapon(__instance); }
+        }
 
         [HarmonyPatch(typeof(WeaponHandler), "OnDestroy")]
-        private static class WeaponDestroy { private static void Prefix(WeaponHandler __instance) => Tracker.WeaponGone(__instance); }
+        private static class WeaponDestroy
+        {
+            private static void Prefix(WeaponHandler __instance) { if (Real.Is<WeaponHandler>(__instance)) Tracker.WeaponGone(__instance); }
+        }
 
         // The game adding status stacks to a weapon's own total, whatever applied them. See Tracker.StatusApplied.
         [HarmonyPatch(typeof(WeaponHandler), "TrackStatusEffects")]
         private static class WeaponStatus
         {
-            private static void Postfix(WeaponHandler __instance, int __0) { long t = Perf.T(); Tracker.WeaponTracked(__instance, __0); Perf.Add(Sec.Status, t); }
-        }
-
-        // Also one of the three places a freeze can start: the frozen state is read before and after, for that type only.
-        [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
-        private static class StatusApply
-        {
-            private static void Prefix(StatusEffectHandler __instance, EStatusEffect __0, out bool __state)
-            {
-                __state = true;
-                if (__0 != EStatusEffect.FROZEN) return;
-                try { __state = __instance.IsFrozen; } catch (Exception) { }
-            }
-
-            private static void Postfix(StatusEffectHandler __instance, EStatusEffect __0, int __1, bool __state)
+            private static void Postfix(WeaponHandler __instance, int __0)
             {
                 long t = Perf.T();
-                Tracker.StatusApplied(Names.Stat(__0), __1);
-                if (!__state) { try { if (__instance.IsFrozen) FreezeSeen(__instance, "Apply(FROZEN)"); } catch (Exception) { } }
+                if (Real.Is<WeaponHandler>(__instance)) Tracker.WeaponTracked(__instance, __0);
                 Perf.Add(Sec.Status, t);
             }
         }
 
+        // ---- statuses and freezes -------------------------------------------------------------
+
+        // Every status application. Also one of the calls a freeze can start in, see Freezes.
+        [HarmonyPatch(typeof(StatusEffectHandler), "Apply", new[] { typeof(EStatusEffect), typeof(int) })]
+        private static class StatusApply
+        {
+            private static void Prefix(StatusEffectHandler __instance, out bool __state)
+            {
+                __state = Real.Is<StatusEffectHandler>(__instance);
+                if (__state) Freezes.Enter(__instance);
+            }
+
+            private static void Postfix(EStatusEffect __0, int __1, bool __state)
+            {
+                if (!__state) return;
+                long t = Perf.T();
+                Tracker.StatusApplied(Names.Stat(__0), __1);
+                Perf.Add(Sec.Status, t);
+            }
+
+            private static void Finalizer(StatusEffectHandler __instance, bool __state) { if (__state) Freezes.Leave(__instance, "Apply"); }
+        }
+
         // Electrocute and corrode jump from an enemy to its neighbors. Those applications happen inside the apply
-        // call of whatever hit the first enemy, so they are marked and not credited to that weapon.
+        // call of whatever hit the first enemy, so they are marked and not credited to that weapon. Every spread method
+        // the game has is covered by name.
         [HarmonyPatch]
         private static class StatusSpread
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "AttemptElectroSpread", "AttemptCorrodeSpread");
-            private static void Prefix() => Tracker.SpreadEnter();
-            private static void Finalizer() => Tracker.SpreadLeave();
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (var m in AccessTools.GetDeclaredMethods(typeof(StatusEffectHandler)))
+                    if (m.Name.Contains("Spread") && Plain(m)) yield return m;
+            }
+
+            private static void Prefix(StatusEffectHandler __instance, out bool __state)
+            {
+                __state = Real.Is<StatusEffectHandler>(__instance);
+                if (__state) Tracker.SpreadEnter();
+            }
+
+            private static void Finalizer(bool __state) { if (__state) Tracker.SpreadLeave(); }
         }
 
-        // An enemy starts to freeze. DoFreeze alone never fired in a full run (the game probably compiled it into its
-        // caller), so three entry points watch for the same event and a short per-enemy window stops double counting.
-        private static readonly Dictionary<IntPtr, float> frozenAt = new();
-
-        private static void FreezeSeen(StatusEffectHandler h, string path)
+        // Freezes. The game compiled DoFreeze into its callers, so a freeze can start inside Apply (cold or frozen stacks),
+        // AttemptFreeze or DoFreeze, and those calls nest. The outermost call on an enemy notes whether it was frozen when
+        // it began, and when it ends a freeze is counted if the enemy is frozen now and was not then. The coroutine the
+        // frozen state runs in (IEFrozen) starting outside all of those counts too, for a freeze that comes another way.
+        // No time window: an enemy that thaws and freezes again is counted again.
+        private static class Freezes
         {
-            try
+            private struct Frame { public IntPtr Enemy; public int Depth; public bool Was; }
+            private static readonly Frame[] Open = new Frame[16];
+            private static int open;
+
+            public static void Enter(StatusEffectHandler h)
             {
-                float now = UnityEngine.Time.unscaledTime;
-                if (frozenAt.Count > 4000) frozenAt.Clear();
-                if (frozenAt.TryGetValue(h.Pointer, out float last) && now - last < 1.5f) return;
-                frozenAt[h.Pointer] = now;
+                IntPtr p;
+                try { p = h.Pointer; } catch (Exception) { return; }
+                for (int i = open - 1; i >= 0; i--) if (Open[i].Enemy == p) { Open[i].Depth++; return; }
+                if (open >= Open.Length) return;
+                bool was = true;
+                try { was = h.IsFrozen; } catch (Exception) { }
+                Open[open++] = new Frame { Enemy = p, Depth = 1, Was = was };
+            }
+
+            public static void Leave(StatusEffectHandler h, string path)
+            {
+                IntPtr p;
+                try { p = h.Pointer; } catch (Exception) { return; }
+                for (int i = open - 1; i >= 0; i--)
+                {
+                    if (Open[i].Enemy != p) continue;
+                    if (--Open[i].Depth > 0) return;
+                    bool was = Open[i].Was;
+                    for (int j = i; j < open - 1; j++) Open[j] = Open[j + 1];
+                    open--;
+                    if (was) return;
+                    bool now = false;
+                    try { now = h.IsFrozen; } catch (Exception) { }
+                    if (now) Count(path);
+                    return;
+                }
+            }
+
+            public static bool Inside(StatusEffectHandler h)
+            {
+                IntPtr p;
+                try { p = h.Pointer; } catch (Exception) { return false; }
+                for (int i = 0; i < open; i++) if (Open[i].Enemy == p) return true;
+                return false;
+            }
+
+            public static void Count(string path)
+            {
                 if (Tracker.FirstTime("freeze", path)) Plugin.L.LogInfo("Freeze seen through " + path);
                 Tracker.FreezeStarted();
             }
-            catch (Exception) { }
         }
 
-        [HarmonyPatch]
-        private static class Freeze
-        {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "DoFreeze");
-            private static void Prefix(StatusEffectHandler __instance)
-            {
-                bool already = false;
-                try { already = __instance.IsFrozen; } catch (Exception) { }
-                if (!already) FreezeSeen(__instance, "DoFreeze");
-            }
-        }
-
-        [HarmonyPatch]
+        [HarmonyPatch(typeof(StatusEffectHandler), "AttemptFreeze")]
         private static class FreezeAttempt
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "AttemptFreeze");
             private static void Prefix(StatusEffectHandler __instance, out bool __state)
             {
-                __state = false;
-                try { __state = __instance.IsFrozen; } catch (Exception) { }
+                __state = Real.Is<StatusEffectHandler>(__instance);
+                if (__state) Freezes.Enter(__instance);
             }
-            private static void Postfix(StatusEffectHandler __instance, bool __state)
+
+            private static void Finalizer(StatusEffectHandler __instance, bool __state) { if (__state) Freezes.Leave(__instance, "AttemptFreeze"); }
+        }
+
+        [HarmonyPatch(typeof(StatusEffectHandler), "DoFreeze")]
+        private static class FreezeDo
+        {
+            private static void Prefix(StatusEffectHandler __instance, out bool __state)
             {
-                try { if (!__state && __instance.IsFrozen) FreezeSeen(__instance, "AttemptFreeze"); } catch (Exception) { }
+                __state = Real.Is<StatusEffectHandler>(__instance);
+                if (__state) Freezes.Enter(__instance);
+            }
+
+            private static void Finalizer(StatusEffectHandler __instance, bool __state) { if (__state) Freezes.Leave(__instance, "DoFreeze"); }
+        }
+
+        [HarmonyPatch]
+        private static class FrozenStarts
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(StatusEffectHandler), "IEFrozen");
+
+            private static void Postfix(StatusEffectHandler __instance)
+            {
+                if (Real.Is<StatusEffectHandler>(__instance) && !Freezes.Inside(__instance)) Freezes.Count("IEFrozen");
             }
         }
 
@@ -452,7 +719,14 @@ namespace DamageTracker
         private static class StatusContext
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(WeaponHandler), "ApplyStatusEffects");
-            private static void Prefix(WeaponHandler __instance, out StatusFrame __state) { H(Tracker.Hk.StatusCtx); __state = Tracker.PushStatus(__instance, false); }
+
+            private static void Prefix(WeaponHandler __instance, out StatusFrame __state)
+            {
+                if (!Real.Is<WeaponHandler>(__instance)) { __state = Tracker.CurrentStatus(); return; }
+                H(Tracker.Hk.StatusCtx);
+                __state = Tracker.PushStatus(__instance, false);
+            }
+
             private static void Finalizer(StatusFrame __state) => Tracker.PopStatus(__state);
         }
 
@@ -460,7 +734,14 @@ namespace DamageTracker
         private static class StatusExtraContext
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(WeaponHandler), "ApplyOtherStatusEffects");
-            private static void Prefix(WeaponHandler __instance, out StatusFrame __state) { H(Tracker.Hk.StatusCtx); __state = Tracker.PushStatus(__instance, true); }
+
+            private static void Prefix(WeaponHandler __instance, out StatusFrame __state)
+            {
+                if (!Real.Is<WeaponHandler>(__instance)) { __state = Tracker.CurrentStatus(); return; }
+                H(Tracker.Hk.StatusCtx);
+                __state = Tracker.PushStatus(__instance, true);
+            }
+
             private static void Finalizer(StatusFrame __state) => Tracker.PopStatus(__state);
         }
 
@@ -469,6 +750,7 @@ namespace DamageTracker
         {
             private static void Postfix(WeaponHandler __instance)
             {
+                if (!Real.Is<WeaponHandler>(__instance)) return;
                 try { Tracker.Event("level", __instance.Data.Title + " level " + __instance.WeaponLevel); } catch (Exception) { }
             }
         }
@@ -478,6 +760,7 @@ namespace DamageTracker
         {
             private static void Postfix(WeaponHandler __instance, AOverclockData __0)
             {
+                if (!Real.Is<WeaponHandler>(__instance)) return;
                 try { Tracker.Event("overclock", __instance.Data.Title + " overclock: " + __0.name.Replace('_', ' ')); } catch (Exception) { }
             }
         }
@@ -486,178 +769,218 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Player), "EquipBoscoWeapon")]
         private static class BoscoEquip
         {
-            private static void Prefix() { H(Tracker.Hk.BoscoEquip); Tracker.Boscoing = true; }
-            private static void Postfix() => Tracker.Boscoing = false;
+            private static void Prefix(Player __instance, out bool __state)
+            {
+                __state = Real.Is<Player>(__instance);
+                if (!__state) return;
+                H(Tracker.Hk.BoscoEquip);
+                Tracker.Boscoing = true;
+            }
+
+            private static void Finalizer(bool __state) { if (__state) Tracker.Boscoing = false; }
         }
 
         [HarmonyPatch(typeof(Player), "EquipBoscoStarterWeapon")]
         private static class BoscoStarter
         {
-            private static void Prefix() => Tracker.Boscoing = true;
-            private static void Postfix() => Tracker.Boscoing = false;
+            private static void Prefix(Player __instance, out bool __state)
+            {
+                __state = Real.Is<Player>(__instance);
+                if (__state) Tracker.Boscoing = true;
+            }
+
+            private static void Finalizer(bool __state) { if (__state) Tracker.Boscoing = false; }
         }
 
-        // ---- default melee: punch, pickaxe swing, driver ram --------------------------------
+        // ---- default melee: punch, pickaxe swing, body collisions ------------------------------------
+        // Damage the game reports while the player's own bonk, mine or collision code runs is the player's body hitting
+        // something, for every class (the Driver's ram is the one that deals damage today). An artifact that acts inside
+        // one of these enters its own source on top, so its damage stays its own.
+
+        private static bool EnterMelee(Player p, Tracker.Hk h)
+        {
+            if (!Real.Is<Player>(p)) return false;
+            long t = Perf.T();
+            H(h);
+            Tracker.EnterMelee();
+            Perf.Add(Sec.Melee, t);
+            return true;
+        }
 
         [HarmonyPatch(typeof(Player), "TryBonk")]
         private static class Bonk
         {
-            private static void Prefix() { long t = Perf.T(); H(Tracker.Hk.Bonk); Tracker.EnterMelee(); Perf.Add(Sec.Melee, t); }
-            private static void Finalizer() => Tracker.Leave();
+            private static void Prefix(Player __instance, out bool __state) => __state = EnterMelee(__instance, Tracker.Hk.Bonk);
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
         [HarmonyPatch(typeof(Player), "TryMine")]
         private static class Mine
         {
-            private static void Prefix() { long t = Perf.T(); H(Tracker.Hk.Mine); Tracker.EnterMelee(); Perf.Add(Sec.Melee, t); }
-            private static void Finalizer() => Tracker.Leave();
+            private static void Prefix(Player __instance, out bool __state) => __state = EnterMelee(__instance, Tracker.Hk.Mine);
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
-        // Only counted for the driver class, so collisions for other classes never add to melee.
         [HarmonyPatch(typeof(Player), "OnCollisionEnter")]
         private static class Collision
         {
-            private static void Prefix(Player __instance)
-            {
-                bool driver = Tracker.IsDriver(__instance);
-                if (Tracker.FirstTime("driver")) Plugin.L.LogInfo("Driver class check: " + driver);
-                if (driver) { H(Tracker.Hk.Collision); Tracker.EnterMelee(); } else Tracker.Enter(Tracker.Ctx);
-            }
-
-            private static void Finalizer() => Tracker.Leave();
+            private static void Prefix(Player __instance, out bool __state) => __state = EnterMelee(__instance, Tracker.Hk.Collision);
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
-        // ---- artifacts that deal damage -----------------------------------------------------
-
-        // Shield belts: area damage and status when the player is hit.
-        [HarmonyPatch(typeof(DamageShieldArtifact), "OnPlayerDamageTaken")]
-        private static class ShieldBelt
+        // ---- artifacts -----------------------------------------------------------------------------
+        // Every artifact the game can give is hooked the same way: the trigger artifacts (subclasses of the game's
+        // AbstractArtifactTrigger) and the class artifacts (whose data is a ClassArtifactData). All of their code is
+        // hooked, as long as it passes the size check, plus any coroutine they run. While one of them runs, damage,
+        // statuses, freezes, and the ground zones and projectiles it creates belong to it, under the title in its own data
+        // and the damage type the data lists, if any. A new artifact needs nothing added here.
+        private static class Artifacts
         {
-            private static void Prefix(DamageShieldArtifact __instance)
+            private sealed class Info { public string Name; public int Type = -1; }
+
+            private static readonly Dictionary<Type, PropertyInfo> DataOf = new();      // artifact class: its data property
+            private static readonly Dictionary<Type, PropertyInfo> OwnerOf = new();     // coroutine class: the artifact running it
+            private static readonly Dictionary<IntPtr, Info> Known = new();             // artifact object: name and type
+            private static readonly Dictionary<Type, PropertyInfo> TypeOf = new();      // data class: its DamageType property
+
+            public static List<MethodBase> Targets()
             {
-                H(Tracker.Hk.ShieldBelt);
-                try
+                var sw = Stopwatch.StartNew();
+                var list = new List<MethodBase>();
+                int artifacts = 0, skipped = 0;
+                Type[] all;
+                try { all = typeof(AbstractArtifactTrigger).Assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException e) { all = Array.FindAll(e.Types, x => x != null); }
+                foreach (var t in all)
                 {
-                    var d = __instance.data;
-                    string name = NameOf(d, "Shield belt");
-                    if (Tracker.FirstTime("belt", name))
-                        Plugin.L.LogInfo("Shield belt data " + name + ": baseDamage=" + d.BaseDamage + " radius=" + d.Radius + " cooldown=" + d.Cooldown + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
-                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
+                    // The name test only keeps the search short; the data property decides.
+                    if (!t.IsClass || t.IsAbstract || t.ContainsGenericParameters || !t.Name.Contains("Artifact")) continue;
+                    var data = DataProperty(t);
+                    if (data == null) continue;
+                    // A trigger artifact, or a class artifact: one whose data is a ClassArtifactData and that the game sets up
+                    // on the player with it (a method taking that data and the Player). The class select button holds the
+                    // same data but is set up with click handlers, so it does not count.
+                    bool trigger = typeof(AbstractArtifactTrigger).IsAssignableFrom(t);
+                    if (!trigger && !(typeof(ClassArtifactData).IsAssignableFrom(data.PropertyType) && SetUpOnPlayer(t, data.PropertyType))) continue;
+                    DataOf[t] = data;
+                    artifacts++;
+                    foreach (var m in AccessTools.GetDeclaredMethods(t))
+                    {
+                        if (!Plain(m)) continue;
+                        if (NativeCode.Hookable(m, t.Name, true)) list.Add(m); else skipped++;
+                    }
+                    foreach (var mn in Coroutines(t, null))
+                    {
+                        var owner = AccessTools.Property(mn.DeclaringType, "__4__this");
+                        if (owner == null) continue;
+                        if (!NativeCode.Hookable(mn, t.Name, true)) { skipped++; continue; }
+                        OwnerOf[mn.DeclaringType] = owner;
+                        list.Add(mn);
+                    }
                 }
-                catch (Exception) { Tracker.Enter(Tracker.Ctx); }
+                Plugin.L.LogInfo("Artifact hooks: " + list.Count + " methods on " + artifacts + " artifacts (" + skipped + " left out as code the game may share), found in " + sw.ElapsedMilliseconds + " ms");
+                return list;
             }
 
-            private static void Finalizer() => Tracker.Leave();
+            public static void Forget() => Known.Clear();
+
+            private static bool SetUpOnPlayer(Type t, Type data)
+            {
+                foreach (var m in AccessTools.GetDeclaredMethods(t))
+                {
+                    bool d = false, p = false;
+                    foreach (var a in m.GetParameters())
+                    {
+                        if (a.ParameterType == data) d = true;
+                        else if (a.ParameterType == typeof(Player)) p = true;
+                    }
+                    if (d && p) return true;
+                }
+                return false;
+            }
+
+            private static PropertyInfo DataProperty(Type t)
+            {
+                foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                    if (p.GetIndexParameters().Length == 0 && typeof(ArtifactSkillData).IsAssignableFrom(p.PropertyType)) return p;
+                return null;
+            }
+
+            // The artifact a hooked call belongs to: the object itself, or the artifact running the coroutine.
+            public static bool Enter(object o)
+            {
+                if (o is not Il2CppObjectBase b) return false;
+                var t = o.GetType();
+                if (OwnerOf.TryGetValue(t, out var owner))
+                {
+                    try { b = owner.GetValue(o) as Il2CppObjectBase; } catch (Exception) { return false; }
+                    if (b == null) return false;
+                    t = b.GetType();
+                }
+                IntPtr p;
+                try { p = b.Pointer; } catch (Exception) { return false; }
+                if (!Known.TryGetValue(p, out var a))
+                {
+                    // Not remembered until its data says who it is: an artifact's first call can come before the game
+                    // has given it its data.
+                    a = Read(b, t);
+                    if (a.Name == null) return false;
+                    if (Known.Count > 500) Known.Clear();
+                    Known[p] = a;
+                }
+                H(Tracker.Hk.Artifact);
+                Tracker.EnterArtifact(a.Name, a.Type);
+                return true;
+            }
+
+            private static Info Read(Il2CppObjectBase b, Type t)
+            {
+                var a = new Info();
+                if (!DataOf.TryGetValue(t, out var prop)) return a;
+                try
+                {
+                    var d = prop.GetValue(b) as ASkillData;
+                    if (d == null) return a;
+                    a.Name = string.IsNullOrEmpty(d.Title) ? t.Name : d.Title;
+                    try { Icons.Remember(a.Name, d.Icon); } catch (Exception) { }
+                    var dt = d.GetType();
+                    if (!TypeOf.TryGetValue(dt, out var tp)) TypeOf[dt] = tp = AccessTools.Property(dt, "DamageType");
+                    if (tp != null && tp.PropertyType == typeof(EDamageType)) a.Type = Names.Dmg((EDamageType)tp.GetValue(d));
+                    if (Tracker.FirstTime("artifact", a.Name)) Plugin.L.LogInfo("Artifact " + a.Name + " (" + t.Name + ")" + (a.Type >= 0 ? ", " + Names.Damage[a.Type] : ""));
+                }
+                catch (Exception) { }
+                return a;
+            }
         }
 
-        // Ground zone on dodge.
-        [HarmonyPatch]
-        private static class DodgeZone
+        // Each artifact method is patched on its own, so one the patcher cannot handle does not take the rest with it.
+        private static void PatchArtifacts()
         {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(DmgZoneOnDodgeArtifact), "OnPlayerDodge", "Setup", "SetupGroundZone");
-
-            private static void Prefix(DmgZoneOnDodgeArtifact __instance)
+            List<MethodBase> targets;
+            try { targets = new List<MethodBase>(Real.For(nameof(ArtifactCode), Artifacts.Targets())); }
+            catch (Exception e) { Plugin.L.LogWarning("Artifact hooks failed: " + e.Message); return; }
+            var prefix = new HarmonyMethod(AccessTools.Method(typeof(ArtifactCode), "Prefix"));
+            var finalizer = new HarmonyMethod(AccessTools.Method(typeof(ArtifactCode), "Finalizer"));
+            int failed = 0;
+            foreach (var m in targets)
             {
-                H(Tracker.Hk.DodgeZone);
-                try
+                try { harmony.Patch(m, prefix: prefix, finalizer: finalizer); }
+                catch (Exception e)
                 {
-                    var d = __instance.data;
-                    string name = NameOf(d, "Dodge zone");
-                    if (Tracker.FirstTime("dodge", name))
-                        Plugin.L.LogInfo("Dodge zone data " + name + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " type=" + d.DamageType);
-                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
+                    if (failed++ < 5) Plugin.L.LogWarning("Artifact hook " + m.DeclaringType?.Name + "." + m.Name + " failed: " + e.Message);
                 }
-                catch (Exception) { Tracker.Enter(Tracker.Ctx); }
             }
-
-            private static void Finalizer() => Tracker.Leave();
+            if (failed > 0) Plugin.L.LogWarning("Artifact hooks: " + failed + " of " + targets.Count + " could not be applied");
         }
 
-        // Ground zones left behind when the player takes damage.
-        [HarmonyPatch]
-        private static class DamageTakenZone
+        private static class ArtifactCode
         {
-            private static IEnumerable<MethodBase> TargetMethods() =>
-                Methods(typeof(GroundZonesOnDmgTakenArtifact), "OnPlayerDamageTaken", "PlaceGroundZone", "Setup", "SetupGroundZone");
-
-            private static void Prefix(GroundZonesOnDmgTakenArtifact __instance)
+            private static void Prefix(object __instance, out bool __state)
             {
-                H(Tracker.Hk.DamageZone);
-                try
-                {
-                    var d = __instance.data;
-                    string name = NameOf(d, "Damage taken zone");
-                    if (Tracker.FirstTime("dmgzone", name))
-                        Plugin.L.LogInfo("Damage taken zone data " + name + ": baseDamage=" + d.BaseDamage + " statusStacks=" + d.StatusEffectStacks + " cooldown=" + d.Cooldown + " type=" + d.DamageType);
-                    Tracker.EnterArtifact(name, Names.Dmg(d.DamageType));
-                }
-                catch (Exception) { Tracker.Enter(Tracker.Ctx); }
+                __state = Real.Is(__instance, nameof(ArtifactCode)) && Artifacts.Enter(__instance);
             }
 
-            private static void Finalizer() => Tracker.Leave();
-        }
-
-        // Applies a status when the player deals damage. Counts applications only, since the damage
-        // it causes arrives later as damage over time.
-        [HarmonyPatch(typeof(StatusEffectOnDmgDoneArtifact), "OnPlayerDamageDone")]
-        private static class StatusOnDamage
-        {
-            private static void Prefix(StatusEffectOnDmgDoneArtifact __instance)
-            {
-                H(Tracker.Hk.StatusOnDamage);
-                try
-                {
-                    string name = NameOf(__instance.data, "Status on damage");
-                    if (Tracker.FirstTime("statusondmg")) Plugin.L.LogInfo("Status on damage artifact title: " + name);
-                    Tracker.EnterArtifact(name, -1);
-                }
-                catch (Exception) { Tracker.Enter(Tracker.Ctx); }
-            }
-
-            private static void Finalizer() => Tracker.Leave();
-        }
-
-        // Class artifact: shrapnel when an enemy dies.
-        [HarmonyPatch]
-        private static class Shrapnel
-        {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(ClassArtifact_SharpShooter), "OnEnemyDeath", "ExplodeShrapnel");
-
-            private static void Prefix(ClassArtifact_SharpShooter __instance)
-            {
-                H(Tracker.Hk.Shrapnel);
-                try
-                {
-                    string name = NameOf(__instance.data, "Shrapnel");
-                    if (Tracker.FirstTime("shrapnel")) Plugin.L.LogInfo("Shrapnel class artifact title: " + name);
-                    Tracker.EnterArtifact(name, 0);
-                }
-                catch (Exception) { Tracker.EnterArtifact("Shrapnel", 0); }
-            }
-
-            private static void Finalizer() => Tracker.Leave();
-        }
-
-        // Class artifact: the extra volley of bullets after a number of shots.
-        [HarmonyPatch]
-        private static class Volley
-        {
-            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(ClassArtifact_WeaponSpecialist), "TriggerEffect");
-
-            private static void Prefix(ClassArtifact_WeaponSpecialist __instance)
-            {
-                H(Tracker.Hk.Volley);
-                try
-                {
-                    string name = NameOf(__instance.data, "Volley");
-                    if (Tracker.FirstTime("volley"))
-                        Plugin.L.LogInfo("Volley class artifact title: " + name + " damage=" + __instance.damage + " shotCount=" + __instance.shotCount + " critChance=" + __instance.critChance + " critDamage=" + __instance.critDamage);
-                    Tracker.EnterArtifact(name, 0);
-                }
-                catch (Exception) { Tracker.EnterArtifact("Volley", 0); }
-            }
-
-            private static void Finalizer() => Tracker.Leave();
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
         // Ground zones and projectiles created inside an artifact are remembered, and their later
@@ -666,14 +989,20 @@ namespace DamageTracker
         private static class ZoneCreated
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(GroundZone), "Init");
-            private static void Postfix(GroundZone __instance) { H(Tracker.Hk.ZoneInit); Tracker.OwnZone(__instance); }
+
+            private static void Postfix(GroundZone __instance)
+            {
+                if (!Real.Is<GroundZone>(__instance)) return;
+                H(Tracker.Hk.ZoneInit);
+                Tracker.OwnZone(__instance);
+            }
         }
 
         [HarmonyPatch]
         private static class ZoneTick
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(GroundZone), "Update");
-            private static void Prefix(GroundZone __instance, out bool __state) => __state = Tracker.EnterZone(__instance);
+            private static void Prefix(GroundZone __instance, out bool __state) => __state = Real.Is<GroundZone>(__instance) && Tracker.EnterZone(__instance);
             private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
 
@@ -681,15 +1010,29 @@ namespace DamageTracker
         private static class ProjectileFired
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(Projectile), "Shoot");
-            private static void Postfix(Projectile __instance) { H(Tracker.Hk.ProjFired); Tracker.OwnProjectile(__instance); }
+
+            private static void Postfix(Projectile __instance)
+            {
+                if (!Real.Is<Projectile>(__instance)) return;
+                H(Tracker.Hk.ProjFired);
+                Tracker.OwnProjectile(__instance);
+            }
         }
 
         [HarmonyPatch]
         private static class ProjectileHitting
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(Projectile), "ProjectileHit");
-            private static void Prefix(Projectile __instance) { H(Tracker.Hk.ProjHit); Tracker.EnterProjectile(__instance); }
-            private static void Finalizer() => Tracker.Leave();
+
+            private static void Prefix(Projectile __instance, out bool __state)
+            {
+                __state = Real.Is<Projectile>(__instance);
+                if (!__state) return;
+                H(Tracker.Hk.ProjHit);
+                Tracker.EnterProjectile(__instance);
+            }
+
+            private static void Finalizer(bool __state) { if (__state) Tracker.Leave(); }
         }
     }
 }
