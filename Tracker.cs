@@ -1,4 +1,4 @@
-﻿// Author: Turtle-12
+﻿// Authors: Turtle-12 & SlyVitality
 // Live run state. Everything the Harmony hooks feed lands here. No allocations on the hot paths.
 //
 // Attribution model:
@@ -282,12 +282,14 @@ namespace DamageTracker
         public static string EnterBlock(string name) { var prev = BlockCtx; BlockCtx = name; return prev; }
         public static void LeaveBlock(string prev) => BlockCtx = prev;
 
-        // The row a part is shown on.
+        // The row a part is shown on. Pods the player calls in (the supply pod, Brood Harvest's exchange pod, any later one)
+        // share the Supply Pod row; the drop pod has its own. Bobby's parts (Bobby, Bobby TNT Zone) are one row.
         public static string EnvGroup(string part)
         {
             switch (part)
             {
                 case "Supply Pod":
+                case "Drop Pod":
                 case "Exploders":
                 case "Enemies":
                 case "Environment":
@@ -296,9 +298,10 @@ namespace DamageTracker
                     return "Mutators";
                 case "Explosion":
                     return "Environment";
-                default:
-                    return "Biome Hazards";
             }
+            if (part.EndsWith(" Pod")) return "Supply Pod";
+            if (part.StartsWith("Bobby")) return "Bobby";
+            return "Biome Hazards";
         }
 
         // The row for a part, made the first time it is needed.
@@ -365,7 +368,7 @@ namespace DamageTracker
                 else if (blast.Depth > 0) name = "Explosion";
             }
             HitStack[i] = new HitFrame { Enemy = e.Pointer, HpBefore = hp, Type = Names.Dmg(type), Env = true, Name = name ?? credit?.Name ?? "Environment", To = to, Credit = credit, Who = e, Src = src, DmgType = type };
-            if (name == null && credit == null) EnvTrace(src, type);
+            if (name == null && credit == null) EnvTrace(src, type, by);
         }
 
         // Enemy.TakeDamage, after the hit.
@@ -395,7 +398,14 @@ namespace DamageTracker
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
             if (hp <= 0) return;
-            if (EnvCtx == null) { strayKills++; strayHp += hp; return; }
+            if (EnvCtx == null)
+            {
+                strayKills++;
+                strayHp += hp;
+                if (Settings.DebugLog.Value && strayKills <= 8)
+                    Plugin.L.LogInfo("Enemy killed outright with no known cause at " + Fmt.Time(Clock) + ": " + EnemyName(e) + " with " + Fmt.Num(hp) + " health left, " + Where());
+                return;
+            }
             if (EnvCtx == "Exploders" && IsExploder(e)) { selfExploded++; return; }
             NextFrame();
             EnvPending.Add(new EnvHit { Enemy = e.Pointer, Damage = hp, Name = EnvCtx, Type = -1, Kill = true });
@@ -548,10 +558,14 @@ namespace DamageTracker
             return sb.ToString();
         }
 
-        private static void EnvTrace(EDamageSource src, EDamageType type)
+        // The attacker's class is part of the line: an attacker that is not the player, Bosco or an enemy (a mission object
+        // that is an Entity, say) is counted as nobody, and its class says what to hook.
+        private static void EnvTrace(EDamageSource src, EDamageType type, Entity by)
         {
             if (!Settings.DebugLog.Value || EnvTraced.Count >= 12 || !EnvTraced.Add(src + "/" + type)) return;
-            Plugin.L.LogInfo("Environment damage with no known cause at " + Fmt.Time(Clock) + ": " + Where());
+            string att = "no attacker";
+            if (by != null) { try { att = "attacker " + by.GetIl2CppType().Name; } catch (Exception) { att = "an attacker"; } }
+            Plugin.L.LogInfo("Environment damage with no known cause at " + Fmt.Time(Clock) + ": " + Where() + ", " + att);
         }
 
         private static void EnvReport(Run r)
@@ -765,6 +779,9 @@ namespace DamageTracker
                     return;
                 }
             }
+            // The same event twice within a few seconds is kept once.
+            for (int i = r.Events.Count - 1; i >= 0 && Clock - r.Events[i].T < 3f; i--)
+                if (r.Events[i].Kind == kind && r.Events[i].Text == text) return;
             r.Events.Add(new Ev { T = Clock, Kind = kind, Text = text });
         }
 

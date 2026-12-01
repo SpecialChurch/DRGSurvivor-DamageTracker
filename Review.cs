@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Post run review, two pages. Only shown in the menu or on the end screen, so it costs nothing during a run. While it
 // is open the game's own UI input is paused so clicks cannot reach the buttons behind it.
 //
@@ -562,7 +562,7 @@ namespace DamageTracker
                 case "boss": return "Boss";
                 case "objective": return "Objective complete";
                 case "secondary": return "Secondary objective";
-                case "pod": return "Drop pod";
+                case "pod": return "Pods";
                 case "weapon": return "New weapon";
                 case "artifact": return "Artifact";
                 case "damagetype": return "Damage type change";

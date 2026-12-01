@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Borrows the game's own fonts for the IMGUI text. The game's files hold Rift Soft Bold (its headline face) and Acumin
 // Pro Condensed as Unity fonts, but they only count once the game has loaded them, and 0.5.1 never saw them loaded: its
 // one search window closed two minutes after launch. The game draws its own text with TextMeshPro, whose font assets can

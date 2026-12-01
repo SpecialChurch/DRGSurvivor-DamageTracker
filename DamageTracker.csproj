@@ -8,6 +8,10 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- The compiler writes the debug file's full path into the DLL. Map the project folder to a fixed name so the
+         released DLL doesn't carry the builder's Windows user folder. -->
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=DamageTracker</PathMap>
     <!-- Your r2modman profile BepInEx folder. Override with: dotnet build -p:BepInExDir="D:\path\BepInEx" -->
     <BepInExDir Condition="'$(BepInExDir)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.ApplicationData))\r2modmanPlus-local\DeepRockGalacticSurvivor\profiles\Default\BepInEx</BepInExDir>
   </PropertyGroup>
@@ -21,15 +25,21 @@
     <Reference Include="$(BepInExDir)\interop\*.dll" Private="false" />
   </ItemGroup>
 
-  <!-- Copy the built DLL straight into the profile plugins folder. If the zip was imported through r2modman, the DLL
-       goes into that folder instead, so the profile never ends up with two copies (BepInEx then skips one and warns). -->
-  <PropertyGroup>
-    <PluginDest>$(BepInExDir)\plugins\DamageTracker</PluginDest>
-    <PluginDest Condition="Exists('$(BepInExDir)\plugins\Unknown-DamageTracker')">$(BepInExDir)\plugins\Unknown-DamageTracker</PluginDest>
-  </PropertyGroup>
+  <!-- Copy the built DLL straight into the profile plugins folder. If the mod is already installed (an r2modman import
+       is Unknown-DamageTracker, the Thunderstore install SpecialChurch-DamageTracker), the DLL goes into that folder, so
+       the profile never ends up with two copies (BepInEx then skips one and warns). r2modman's mod list still shows the
+       version it installed; import the zip to update that too. -->
   <Target Name="CopyToProfile" AfterTargets="Build" Condition="'$(CopyToProfile)' != 'false'">
+    <ItemGroup>
+      <_InstalledDll Include="$(BepInExDir)\plugins\**\DamageTracker.dll" />
+    </ItemGroup>
+    <PropertyGroup>
+      <PluginDest>$(BepInExDir)\plugins\DamageTracker\</PluginDest>
+      <PluginDest Condition="'@(_InstalledDll)' != ''">%(_InstalledDll.RootDir)%(_InstalledDll.Directory)</PluginDest>
+    </PropertyGroup>
     <MakeDir Directories="$(PluginDest)" />
     <Copy SourceFiles="$(OutputPath)DamageTracker.dll" DestinationFolder="$(PluginDest)" />
+    <Message Importance="high" Text="Copied DamageTracker.dll to $(PluginDest)" />
   </Target>
 
 </Project>

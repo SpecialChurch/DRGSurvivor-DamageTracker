@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // In run HUD, styled to sit with the game's own HUD: its soft dark fade, its hazard bracket, its amber and its fonts.
 // Rows are rebuilt four times a second; every frame only draws cached strings. While the game is paused the rows and
 // header chips answer the mouse with tooltips, so the icons can be learned without a manual.
@@ -472,7 +472,9 @@ namespace DamageTracker
             {
                 case "Exploders": t.Note = "What exploders did to other enemies when they blew up, as the health it took off them. An exploder going off is not counted as damage to itself."; break;
                 case "Biome Hazards": t.Note = "Map hazards hurting enemies: explosive plants and spores, falling icicles, twisters, hot rocks, red vines. Counted as the health they took off."; break;
-                case "Supply Pod": t.Note = "Enemies hit by the supply pod landing. An enemy it kills outright counts the health it had left."; break;
+                case "Supply Pod": t.Note = "Enemies hit by a supply pod landing, Brood Harvest's exchange pods included. An enemy it kills outright counts the health it had left."; break;
+                case "Drop Pod": t.Note = "Enemies hit by the drop pod landing. An enemy it kills outright counts the health it had left."; break;
+                case "Bobby": t.Note = "Enemies Bobby hurt or killed in an Escort mission. An enemy it kills outright counts the health it had left."; break;
                 default: t.Note = "Damage to enemies the game did not credit to a weapon, counted as the health it took off them. The debug log says what was going on when it happened."; break;
             }
             t.Note += " Part of the run total here, which the game's own end screen leaves out.";

@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Plain data shared by the live tracker, the HUD, the review panel and the history files.
 
 using System;

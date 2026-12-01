@@ -1,5 +1,5 @@
 // DamageTracker for Deep Rock Galactic Survivor (BepInEx 6 IL2CPP)
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Tracks damage per source, status application, crits and a per run timeline. Read only.
 
 using System;
@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.5.10";
+        public const string Version = "0.5.11";
 
         internal static BepInEx.Logging.ManualLogSource L;
 

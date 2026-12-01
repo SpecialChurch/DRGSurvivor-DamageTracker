@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // One small JSON file per finished run. Stored under the game's persistent data folder, in its own
 // subfolder, so it stays out of the Steam cloud save folder. The game's own run history is in
 // binary save slots, so these files sit beside it rather than inside it.

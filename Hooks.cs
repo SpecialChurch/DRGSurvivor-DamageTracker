@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Harmony patches. Each nested class is patched on its own so one game update breaking a hook
 // does not take the others down. Read only: nothing here changes game state.
 
@@ -31,6 +31,8 @@ namespace DamageTracker
             }
             PatchSearched("Artifact", nameof(ArtifactCode), Artifacts.Targets, typeof(ArtifactCode));
             PatchSearched("Map block", nameof(BlockCode), Blocks.Targets, typeof(BlockCode));
+            PatchSearched("Pod landing", nameof(PodLanding), Missions.Landings, typeof(PodLanding));
+            PatchSearched("Mission object", nameof(MissionCode), Missions.Targets, typeof(MissionCode));
             if (Settings.DebugLog.Value) NativeCode.Report(harmony);
         }
 
@@ -72,14 +74,30 @@ namespace DamageTracker
 
         private static HarmonyMethod PatchMethod(Type t, string name)
         {
-            var m = AccessTools.DeclaredMethod(t, name);
+            var m = DeclaredMethod(t, name);
             return m != null ? new HarmonyMethod(m) : null;
+        }
+
+        // Lookups of members that may not be there. HarmonyX's AccessTools writes a warning to the log for every miss, which
+        // put 100+ warning lines in every log (one per hook class without a Postfix, Finalizer or TargetMethods).
+        private const BindingFlags AnyDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+
+        private static MethodInfo DeclaredMethod(Type t, string name)
+        {
+            foreach (var m in t.GetMethods(AnyDeclared)) if (m.Name == name) return m;
+            return null;
+        }
+
+        private static PropertyInfo PropertyOf(Type t, string name)
+        {
+            try { return t.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance); }
+            catch (AmbiguousMatchException) { return null; }
         }
 
         // TargetMethods() if the class has one, otherwise the method its HarmonyPatch attributes name.
         private static List<MethodBase> TargetsOf(Type t)
         {
-            var tm = AccessTools.DeclaredMethod(t, "TargetMethods");
+            var tm = DeclaredMethod(t, "TargetMethods");
             if (tm != null) return new List<MethodBase>((IEnumerable<MethodBase>)tm.Invoke(null, null));
             Type decl = null;
             string name = null;
@@ -240,7 +258,7 @@ namespace DamageTracker
             {
                 if (n.ContainsGenericParameters || !n.Name.Contains("_d__")) continue;
                 if (parts != null && parts.Length > 0 && !Matches(n.Name, parts)) continue;
-                var mn = AccessTools.DeclaredMethod(n, "MoveNext");
+                var mn = DeclaredMethod(n, "MoveNext");
                 if (mn != null) yield return mn;
             }
         }
@@ -412,19 +430,12 @@ namespace DamageTracker
         }
 
         // Map features that hurt enemies. While their code runs, damage, outright kills, statuses and freezes that are not the
-        // player's go to the feature's name, a part of the Biome Hazards row (Supply Pod and Exploders have rows of their own,
-        // see Tracker.EnvGroup). The names match the game's own damage source names where there is one (Falling Icicle, Hot
+        // player's go to the feature's name, a part of the Biome Hazards row (Exploders have a row of their own, see
+        // Tracker.EnvGroup). The names match the game's own damage source names where there is one (Falling Icicle, Hot
         // Rock, Red Vine), so both routes land on the same part. A feature missing from this list is still counted, by the
         // hit hook above, under the game's damage source name or as "Environment", with what was going on in the log.
+        // Pods and other mission objects are found by search further down (Missions).
         private static string EnterEnv(object o, string key, string name) => Real.Is(o, key) ? Tracker.EnterEnv(name) : Tracker.EnvCtx;
-
-        [HarmonyPatch]
-        private static class EnvSupplyPod
-        {
-            private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvSupplyPod), Containing(typeof(SupplyPod), "HandleLanding"));
-            private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvSupplyPod), "Supply Pod");
-            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
-        }
 
         // Exploders blow up through their own weapon (ActivateWeapon), and the blast reaches other enemies a moment later
         // from a coroutine (IEDelayedFriendlyFire), so both are covered. Explode() itself compiles to a few instructions the
@@ -499,11 +510,6 @@ namespace DamageTracker
             // a falling rock is named after the rock.
             private static readonly Dictionary<IntPtr, string> NameOf = new();
 
-            private static void Remember(Type t, string name)
-            {
-                try { var k = Il2CppClassPointerStore.GetNativeClassPointer(t); if (k != IntPtr.Zero) NameOf[k] = name; } catch (Exception) { }
-            }
-
             public static List<MethodBase> Targets()
             {
                 var sw = Stopwatch.StartNew();
@@ -517,7 +523,7 @@ namespace DamageTracker
                 {
                     if (!t.IsClass || t.ContainsGenericParameters || !typeof(Assets.Scripts.LevelGeneration.MineableBlock).IsAssignableFrom(t)) continue;
                     string name = Name(t.Name, biomes);
-                    Remember(t, name);
+                    Remember(NameOf, t, name);
                     blocks++;
                     foreach (var m in AccessTools.GetDeclaredMethods(t))
                     {
@@ -527,7 +533,7 @@ namespace DamageTracker
                     foreach (var mn in Coroutines(t, null))
                     {
                         if (!NativeCode.Hookable(mn, t.Name, true)) { skipped++; continue; }
-                        Remember(mn.DeclaringType, name);
+                        Remember(NameOf, mn.DeclaringType, name);
                         list.Add(mn);
                     }
                 }
@@ -535,11 +541,7 @@ namespace DamageTracker
                 return list;
             }
 
-            public static string Of(object o)
-            {
-                if (o is not Il2CppObjectBase b) return null;
-                try { return NameOf.TryGetValue(Marshal.ReadIntPtr(b.Pointer), out var n) ? n : null; } catch (Exception) { return null; }
-            }
+            public static string Of(object o) => NameFrom(NameOf, o);
 
             // The biome names the game's code uses in class names ("SaltPits", from BiomeDataSaltPits), longest first.
             private static List<string> BiomePrefixes()
@@ -563,19 +565,32 @@ namespace DamageTracker
                     if (cls.StartsWith(b) && cls.Length > b.Length && Words(cls.Substring(b.Length)).Contains(" ")) { cls = cls.Substring(b.Length); break; }
                 return Words(cls);
             }
+        }
 
-            private static string Words(string s)
+        // A class name split into words: "ExchangePod" to "Exchange Pod", "TNTDetonator" to "TNT Detonator".
+        private static string Words(string s)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < s.Length; i++)
             {
-                var sb = new System.Text.StringBuilder();
-                for (int i = 0; i < s.Length; i++)
-                {
-                    char c = s[i];
-                    bool up = char.IsUpper(c);
-                    if (i > 0 && up && (char.IsLower(s[i - 1]) || (i + 1 < s.Length && char.IsLower(s[i + 1]) && char.IsUpper(s[i - 1])))) sb.Append(' ');
-                    sb.Append(c);
-                }
-                return sb.ToString();
+                char c = s[i];
+                bool up = char.IsUpper(c);
+                if (i > 0 && up && (char.IsLower(s[i - 1]) || (i + 1 < s.Length && char.IsLower(s[i + 1]) && char.IsUpper(s[i - 1])))) sb.Append(' ');
+                sb.Append(c);
             }
+            return sb.ToString();
+        }
+
+        // The name a search gave an object's class, read from the object itself (an IL2CPP object starts with its class).
+        private static string NameFrom(Dictionary<IntPtr, string> names, object o)
+        {
+            if (o is not Il2CppObjectBase b) return null;
+            try { return names.TryGetValue(Marshal.ReadIntPtr(b.Pointer), out var n) ? n : null; } catch (Exception) { return null; }
+        }
+
+        private static void Remember(Dictionary<IntPtr, string> names, Type t, string name)
+        {
+            try { var k = Il2CppClassPointerStore.GetNativeClassPointer(t); if (k != IntPtr.Zero) names[k] = name; } catch (Exception) { }
         }
 
         private static class BlockCode
@@ -587,6 +602,102 @@ namespace DamageTracker
             }
 
             private static void Finalizer(string __state) => Tracker.LeaveBlock(__state);
+        }
+
+        // ---- mission objects ----------------------------------------------------------------------
+        // Things a mission brings in that can hurt enemies, found by search so new ones are picked up too:
+        //   - every pod that lands: any MonoBehaviour whose class name ends in "Pod" (the supply pod, the exchange pod Brood
+        //     Harvest calls in, the drop pod, and whatever a later update adds), through its methods with "Land" in the name,
+        //   - Bobby, the Escort mission's drill: everything its classes run, and the mission handlers' coroutines named
+        //     after it (its explosion at the end).
+        // While one's code runs, hits on enemies that are not the player's and enemies killed outright go to a part named
+        // after its class, on the row Tracker.EnvGroup picks. 0.5.9 only hooked the supply pod: a Brood Harvest run had
+        // 416,813 damage on plain Environment, in jumps a few seconds after each objective (the drop pod landing, most
+        // likely), and 152 enemies killed outright with no known cause (2.28M health).
+        private static class Missions
+        {
+            private static readonly Dictionary<IntPtr, string> NameOf = new();
+            private static List<MethodBase> landings, rest;
+
+            // A pod's own landing method (HandleLanding, OnLand) also puts the landing on the review's timeline; the
+            // callbacks it sets up (the compiler's b__ methods) and Bobby's code only name damage.
+            public static List<MethodBase> Landings() { Search(); return landings; }
+            public static List<MethodBase> Targets() { Search(); return rest; }
+            public static string Of(object o) => NameFrom(NameOf, o);
+
+            private static void Search()
+            {
+                if (landings != null) return;
+                landings = new List<MethodBase>();
+                rest = new List<MethodBase>();
+                var sw = Stopwatch.StartNew();
+                int skipped = 0;
+                Type[] all;
+                try { all = typeof(SupplyPod).Assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException e) { all = Array.FindAll(e.Types, x => x != null); }
+                var families = new List<string>();
+                foreach (var t in all)
+                {
+                    if (!t.IsClass || t.IsNested || t.ContainsGenericParameters || !typeof(UnityEngine.MonoBehaviour).IsAssignableFrom(t)) continue;
+                    if (t.Name.EndsWith("Pod"))
+                    {
+                        string name = Words(t.Name);
+                        foreach (var m in Containing(t, "Land"))
+                        {
+                            Remember(NameOf, m.DeclaringType, name);
+                            (m.Name.Contains("b__") || m.Name == "MoveNext" ? rest : landings).Add(m);
+                        }
+                    }
+                    else if (t.Name.StartsWith("Bobby"))
+                    {
+                        string name = Words(t.Name);
+                        if (!families.Contains("Bobby")) families.Add("Bobby");
+                        foreach (var m in AccessTools.GetDeclaredMethods(t))
+                        {
+                            if (!Plain(m)) continue;
+                            if (NativeCode.Hookable(m, t.Name, true)) { Remember(NameOf, t, name); rest.Add(m); } else skipped++;
+                        }
+                        foreach (var mn in Coroutines(t, null))
+                        {
+                            if (NativeCode.Hookable(mn, t.Name, true)) { Remember(NameOf, mn.DeclaringType, name); rest.Add(mn); } else skipped++;
+                        }
+                    }
+                }
+                // A mission handler's coroutines named after one of the objects above (EscortMissionHandler.IEBobbyExplosionSequence).
+                foreach (var t in all)
+                {
+                    if (!t.IsClass || t.IsNested || !t.Name.EndsWith("MissionHandler")) continue;
+                    foreach (var f in families)
+                        foreach (var mn in Coroutines(t, new[] { f }))
+                        {
+                            if (NativeCode.Hookable(mn, t.Name, true)) { Remember(NameOf, mn.DeclaringType, f); rest.Add(mn); } else skipped++;
+                        }
+                }
+                Plugin.L.LogInfo("Mission object hooks: " + landings.Count + " pod landings and " + rest.Count + " other methods (" + skipped + " left out as code the game may share), found in " + sw.ElapsedMilliseconds + " ms");
+            }
+        }
+
+        private static class MissionCode
+        {
+            private static void Prefix(object __instance, out string __state)
+            {
+                string name = Real.Is(__instance, nameof(MissionCode)) ? Missions.Of(__instance) : null;
+                __state = name != null ? Tracker.EnterEnv(name) : Tracker.EnvCtx;
+            }
+
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        private static class PodLanding
+        {
+            private static void Prefix(object __instance, out string __state)
+            {
+                string name = Real.Is(__instance, nameof(PodLanding)) ? Missions.Of(__instance) : null;
+                __state = name != null ? Tracker.EnterEnv(name) : Tracker.EnvCtx;
+                if (name != null) Tracker.Event("pod", name + " landed");
+            }
+
+            private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
         }
 
         // The game's explosion code, used by weapons, exploders, TNT and the like. It only names a hit nobody else
@@ -661,8 +772,8 @@ namespace DamageTracker
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerEnemyDeath")]
         private static class EnemyDeath { private static void Postfix(EnemyDeathArgs __0) { if (Real.Is<EnemyDeathArgs>(__0)) Tracker.EnemyDied(__0); } }
 
-        [HarmonyPatch(typeof(CoreGameEvents), "TriggerDropPodLanded")]
-        private static class PodLanded { private static void Postfix() => Tracker.Event("pod", "Drop pod landed"); }
+        // The drop pod landing is put on the timeline by the pod search (Missions): the game's TriggerDropPodLanded, hooked here
+        // up to 0.5.10, never fired in any saved run.
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerPlayerEnteredDropPod")]
         private static class PodEntered { private static void Postfix() => Tracker.Event("pod", "Entered the drop pod"); }
@@ -1058,7 +1169,7 @@ namespace DamageTracker
                     }
                     foreach (var mn in Coroutines(t, null))
                     {
-                        var owner = AccessTools.Property(mn.DeclaringType, "__4__this");
+                        var owner = PropertyOf(mn.DeclaringType, "__4__this");
                         if (owner == null) continue;
                         if (!NativeCode.Hookable(mn, t.Name, true)) { skipped++; continue; }
                         OwnerOf[mn.DeclaringType] = owner;
@@ -1131,7 +1242,7 @@ namespace DamageTracker
                     a.Name = string.IsNullOrEmpty(d.Title) ? t.Name : d.Title;
                     try { Icons.Remember(a.Name, d.Icon); } catch (Exception) { }
                     var dt = d.GetType();
-                    if (!TypeOf.TryGetValue(dt, out var tp)) TypeOf[dt] = tp = AccessTools.Property(dt, "DamageType");
+                    if (!TypeOf.TryGetValue(dt, out var tp)) TypeOf[dt] = tp = PropertyOf(dt, "DamageType");
                     if (tp != null && tp.PropertyType == typeof(EDamageType)) a.Type = Names.Dmg((EDamageType)tp.GetValue(d));
                     if (Tracker.FirstTime("artifact", a.Name)) Plugin.L.LogInfo("Artifact " + a.Name + " (" + t.Name + ")" + (a.Type >= 0 ? ", " + Names.Damage[a.Type] : ""));
                 }

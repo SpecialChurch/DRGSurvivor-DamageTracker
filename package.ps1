@@ -1,6 +1,6 @@
 # Builds DamageTracker and makes a zip for r2modman "Import local mod".
 # If the version is new, the zip is also published as a GitHub release (needs gh, and the code committed and pushed).
-# Author: Turtle-12
+# Authors: Turtle-12 & SlyVitality
 # The window stays open at the end and the full output is saved to build-log.txt.
 # -NoRelease builds the zip only. -NoPause skips the final prompt.
 

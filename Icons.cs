@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Icons. Wherever the game has its own icon (damage types, bosses, the drop pod, artifacts, overclocks, crits) the mod
 // uses that sprite, found by its exact name among the sprites the game has loaded. Every slot also has a fallback the
 // mod draws itself in the same style (bold rounded silhouette, light top, slightly darker bottom), used until the

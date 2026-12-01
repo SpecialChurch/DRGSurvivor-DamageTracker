@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // All user facing options. ModMenu shows every BepInEx config entry: bool = checkbox,
 // number with a range = slider, string with a value list = selector.
 
@@ -41,7 +41,8 @@ namespace DamageTracker
             HideWhenPaused = Add(c, General, "HideWhenPaused", false, "Hide the tracker while the game is paused.");
             ReviewKey = Add(c, General, "ReviewKey", "F8", "Key that opens the run review in the menu or end screen.",
                 new AcceptableValueList<string>("F6", "F7", "F8", "F9", "F10", "F11", "F12", "Home", "End", "Insert", "Delete"));
-            DebugLog = Add(c, General, "DebugLog", true, "Write calibration lines to the BepInEx log every 30 seconds of a run.");
+            // Off for new installs. BepInEx keeps the value already in an existing config file, so this only changes new ones.
+            DebugLog = Add(c, General, "DebugLog", false, "Write extra detail to the BepInEx log (LogOutput.log): hook checks, timing, and a calibration line every 30 seconds of a run.");
 
             AnchorX = Add(c, Layout, "AnchorX", 0.015f, "Horizontal position, 0 is the left edge and 1 the right edge.", new AcceptableValueRange<float>(0f, 1f));
             AnchorY = Add(c, Layout, "AnchorY", 0.26f, "Vertical position, 0 is the top edge and 1 the bottom edge.", new AcceptableValueRange<float>(0f, 1f));

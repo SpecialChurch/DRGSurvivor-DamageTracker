@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Stand-ins for Unity methods the game build no longer has. 2026-11-25, game 1.2.4p on Unity 6000.4.7f1.
 //
 // IL2CPP strips engine C# methods the game itself never calls, and the generated interop bindings only list what is

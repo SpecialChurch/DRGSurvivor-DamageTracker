@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Drawing pieces shared by the HUD and the run review: fills, notched panels, gradients, typed bars, lines and areas,
 // text styles on the game's fonts, and the tooltip box.
 

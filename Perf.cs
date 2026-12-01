@@ -1,4 +1,4 @@
-// Author: Turtle-12
+// Authors: Turtle-12 & SlyVitality
 // Cheap timing for the hot paths so the log shows where time goes, and error counting so a failing
 // draw path logs a few lines instead of thousands. Timing only runs while DebugLog is on.
 //
