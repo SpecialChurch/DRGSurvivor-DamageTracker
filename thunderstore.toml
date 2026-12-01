@@ -11,7 +11,7 @@ namespace = "SetByWorkflow"
 name = "DamageTracker"
 versionNumber = "0.0.0"
 description = "Adds a live DPS meter that splits damage by source and tracks status application, with real-time sorting and analysis the vanilla game lacks, to help you make informed choices. Read only, no gameplay changes. Created by Turtle-12 & SlyVitality."
-websiteUrl = ""
+websiteUrl = "https://github.com/SpecialChurch/DRGSurvivor-DamageTracker"
 containsNsfwContent = false
 
 [package.dependencies]

@@ -1,7 +1,7 @@
 {
   "name": "DamageTracker",
   "version_number": "0.5.11",
-  "website_url": "",
+  "website_url": "https://github.com/SpecialChurch/DRGSurvivor-DamageTracker",
   "description": "Adds a live DPS meter that splits damage by source and tracks status application, with real-time sorting and analysis the vanilla game lacks, to help you make informed choices. Read only, no gameplay changes. Created by Turtle-12 & SlyVitality.",
   "dependencies": [
     "BepInEx-BepInExPack_IL2CPP-6.0.788"

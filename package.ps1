@@ -24,7 +24,13 @@ function Publish-Release($ver, $zip) {
     $default = git symbolic-ref --quiet --short refs/remotes/origin/HEAD
     if (-not $default) { $default = "origin/master" }
     if ($head -ne (git rev-parse $default)) { throw "this commit is not the tip of $default. Push or pull, then run package.bat again to publish $tag." }
-    gh release create $tag $zip --target $head --title "DamageTracker $ver" --generate-notes
+    # Notes are the commit subjects since the last release's tag. GitHub's generated notes name contributors by their
+    # GitHub accounts, and only the nicknames go on the release.
+    $prev = git tag --merged $head --sort=-v:refname | Select-Object -First 1
+    $subjects = if ($prev) { git log "$prev..$head" --format="- %s" } else { git log $head --format="- %s" }
+    $notes = Join-Path $env:TEMP "damagetracker-release-notes.md"
+    [IO.File]::WriteAllText($notes, (($subjects | Out-String).Trim() + "`n"), (New-Object Text.UTF8Encoding $false))
+    gh release create $tag $zip --target $head --title "DamageTracker $ver" --notes-file $notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
     Write-Host "Published release $tag" -ForegroundColor Green
 }
@@ -49,10 +55,10 @@ try {
     if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
     New-Item -ItemType Directory $pkg | Out-Null
 
-    Copy-Item manifest.json, icon.png, README.md $pkg
+    Copy-Item manifest.json, icon.png, README.md, LICENSE $pkg
     Copy-Item $dll $pkg
 
-    $zip = Join-Path $PSScriptRoot "Turtle-12-DamageTracker-$ver.zip"
+    $zip = Join-Path $PSScriptRoot "SpecialChurch-DamageTracker-$ver.zip"
     Compress-Archive -Path "$pkg\*" -DestinationPath $zip -Force
     Write-Host ""
     Write-Host "SUCCESS: created $zip" -ForegroundColor Green

@@ -52,3 +52,18 @@ Read only. It doesn't change any game values, so achievements should still work.
 - Environment damage counts toward the run total, so the mod's total can be a bit higher than the game's
 - Text uses Unity's default font for now
 - A big game update can break it until we put out a fix
+
+## Reporting a bug
+- Open an issue at https://github.com/SpecialChurch/DRGSurvivor-DamageTracker/issues, the bug report form asks for everything below
+- Turn on **DebugLog** in the General settings, restart the game and play until it happens again
+- Attach LogOutput.log
+  - In r2modman: Settings, then Browse profile folder, then the BepInEx folder
+  - Add ErrorLog.log from the same folder if the game crashed
+- For anything about a run's numbers, attach that run's file too
+  - The newest run-....json in %USERPROFILE%\AppData\LocalLow\Funday Games\DRG Survivor\DamageTracker\runs
+- Say which mod version, the mission and biome, what happened and what you expected
+- The log has your Windows user name in its file paths. Find and replace it before posting if you'd rather keep it private.
+
+## Source
+- Code, issues and build notes: https://github.com/SpecialChurch/DRGSurvivor-DamageTracker
+- MIT license

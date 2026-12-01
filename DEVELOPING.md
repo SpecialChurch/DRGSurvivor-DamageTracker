@@ -19,7 +19,7 @@ cd <folder>
 .\package.bat
 ```
 
-That builds the mod and drops `Turtle-12-DamageTracker-<version>.zip` in the project folder, ready to import as above. If it fails, `build-log.txt` has the output.
+That builds the mod and drops `SpecialChurch-DamageTracker-<version>.zip` in the project folder, ready to import as above. If it fails, `build-log.txt` has the output.
 
 When the version in `manifest.json` has no GitHub release yet, `package.bat` also publishes the zip as one, and that goes straight to Thunderstore (see Releasing). That needs `gh` and the code pushed first. `.\package.ps1 -NoRelease` only builds.
 
@@ -33,10 +33,18 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 ## Releasing
 1. Bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ).
 2. Commit and push to master.
-3. Run `.\package.bat`. It builds the zip and publishes it as a GitHub release, which the workflow below uploads to Thunderstore.
+3. Run `.\package.bat`. It builds the zip and publishes it as a GitHub release, which the workflow below uploads to Thunderstore. The release notes are the commit subjects since the last release's tag.
 4. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
 
-README.md, icon.png and manifest.json ship inside the zip, so a change to any of them shows on Thunderstore with the next release.
+README.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release.
+
+## Names in the Repo
+Only the nicknames Turtle-12 and SlyVitality go in commits, code, docs and releases. Set them for this repo once, so your global git identity is never used here:
+```powershell
+git config user.name "Turtle-12"
+git config user.email "turtle-12@specialchurch.invalid"
+```
+(SlyVitality: `SlyVitality` and `slyvitality@specialchurch.invalid`.) The `.invalid` addresses never link a commit to a GitHub account. No co-author or tool credit lines in commit messages. Release notes come from commit subjects rather than GitHub's generated notes, which name contributors by their GitHub accounts.
 
 ## Publishing to Thunderstore
 Each published GitHub release is uploaded to Thunderstore by `.github/workflows/thunderstore.yml`, so r2modman users get it as a normal update. The job uploads the release's zip as it is: it builds nothing, since the build needs the game's interop DLLs. Prereleases are skipped. Settings live in `thunderstore.toml` (community `deep-rock-galactic-survivor`, category `mods`). The BepInEx dependency in `manifest.json` makes r2modman install BepInExPack IL2CPP along with the mod.
@@ -146,7 +154,8 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `Perf.cs` | Timing and error counting for the debug log |
 | `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
 | `package.ps1`, `package.bat` | Build, zip, and publish a GitHub release when the version is new |
-| `manifest.json`, `icon.png`, `README.md` | Thunderstore package: info, icon and the mod's page |
+| `manifest.json`, `icon.png`, `README.md`, `LICENSE` | Thunderstore package: info, icon, the mod's page and the license |
+| `.github/ISSUE_TEMPLATE/bug_report.yml` | The bug report form: version, run, logs, DebugLog |
 | `DEVELOPING.md` | This file |
 | `thunderstore.toml`, `.github/workflows/thunderstore.yml` | Uploads each GitHub release to Thunderstore |
 
@@ -160,4 +169,4 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 Branch and open a PR. Make sure `.\package.ps1 -NoRelease` builds clean first (it builds without publishing), and leave the version bump to the release. Nothing that allocates or logs per frame.
 
 ## License
-No license picked yet.
+MIT, see `LICENSE`.

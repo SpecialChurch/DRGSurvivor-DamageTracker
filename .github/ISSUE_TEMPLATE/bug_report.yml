@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in DamageTracker is wrong, missing or crashing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you post: turn on DebugLog in the mod's General settings (ModMenu, or BepInEx/config/turtle12.drgsurvivor.damagetracker.cfg), restart the game and play until it happens again. The log then has what we need.
+
+        LogOutput.log is in your mod manager profile's BepInEx folder (r2modman: Settings, then Browse profile folder). It has your Windows user name in its file paths; find and replace it before attaching if you'd rather keep it private.
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+      description: Shown in r2modman, or in the log's "DamageTracker x.y.z loaded" line.
+      placeholder: 0.5.11
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: Mission, biome and hazard level
+      placeholder: Brood Harvest, Crystalline Caverns, hazard 3
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: Class, weapons, artifacts or the moment in the run, if it seems to matter.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and run file
+      description: Drag LogOutput.log in here (and ErrorLog.log if the game crashed). For a run's numbers, add that run's file from %USERPROFILE%\AppData\LocalLow\Funday Games\DRG Survivor\DamageTracker\runs.
+    validations:
+      required: true
+  - type: dropdown
+    id: debuglog
+    attributes:
+      label: Was DebugLog on?
+      options:
+        - "Yes"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Other mods in the profile
+      placeholder: ModMenu, ...
