@@ -1820,9 +1820,9 @@ namespace DamageTracker
             AxisTicks(R(LX, 140, LW, 16), xOf, lanes);
 
             // event lanes
-            EventLane(R(36, 164, 300, 26), R(LX, 164, LW, 26), "Objectives and bosses", Ico.Boss, KindColor("boss"), ev => ev.Kind == "boss" || ev.Kind == "objective" || ev.Kind == "secondary" || ev.Kind == "pod", 15f, xOf);
+            EventLane(R(36, 164, 300, 26), R(LX, 164, LW, 26), "Objectives and Bosses", Ico.Boss, KindColor("boss"), ev => ev.Kind == "boss" || ev.Kind == "objective" || ev.Kind == "secondary" || ev.Kind == "pod", 15f, xOf);
             EventLane(R(36, 190, 300, 26), R(LX, 190, LW, 26), "Loadout", Ico.Weapon, KindColor("weapon"), ev => ev.Kind == "weapon" || ev.Kind == "artifact" || ev.Kind == "overclock" || ev.Kind == "damagetype", 15f, xOf);
-            EventLane(R(36, 216, 300, 22), R(LX, 216, LW, 22), "Level ups", Ico.Level, KindColor("level"), ev => ev.Kind == "level", 9f, xOf);
+            EventLane(R(36, 216, 300, 22), R(LX, 216, LW, 22), "Level Ups", Ico.Level, KindColor("level"), ev => ev.Kind == "level", 9f, xOf);
 
             // threat
             Icons.Draw(R(36, 248, 14, 14), Ico.Threat, Threat);
@@ -1997,7 +1997,7 @@ namespace DamageTracker
                 }
                 if (hot) ShowTip(ClusterTip(cl), r);
             }
-            T(new Rect(ox + VX * u, track.y, 104 * u, track.height), total + (name == "Loadout" ? " picks" : name == "Level ups" ? " levels" : " events"), 12, Txt.Faint, TextAnchor.MiddleRight);
+            T(new Rect(ox + VX * u, track.y, 104 * u, track.height), total + (name == "Loadout" ? " picks" : name == "Level Ups" ? " levels" : " events"), 12, Txt.Faint, TextAnchor.MiddleRight);
         }
     }
 }
