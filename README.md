@@ -37,10 +37,10 @@ Compatible with [ModMenu](https://thunderstore.io/c/deep-rock-galactic-survivor/
 - **Anything unclaimed so far:** goes to "Other sources".
 - **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted as the health it took off the enemy, on one of three rows:
   - **Exploders:** other enemies caught when an exploder blows up, all three kinds (cryo included). The blast reaches them a moment later from a coroutine, which is hooked along with the explosion itself. The exploder's own death isn't counted.
-  - **Biome Hazards:** explosive plants and spores, falling icicles, desert twisters, hot rocks, red vines and toxic fumes. The tooltip and the run file keep each one's share.
+  - **Biome Hazards:** explosive plants and spores, falling icicles, desert twisters, hot rocks, red vines and toxic fumes, plus every block-type map object (all subclasses of the game's `MineableBlock`), each named after its own class: Salt Pits falling rocks (dropped by mining a Salt Pits column), TNT detonators, Ommoran crystals, ground spikes, and any a game update adds. Blocks only name hits the game didn't report as the player's, so a mining perk's damage stays with the player. The tooltip and the run file keep each part's share.
   - **Supply Pod:** enemies hit by the pod landing. Ones it kills outright count the health they had left.
 
-  Rarer cases get their own row: Enemies (any other enemy hurting enemies), Mutators, and Environment for anything not named yet, which the debug log describes so it can be. Damage the game reports as the player's but with a map damage source (anything other than projectile, status, explosion or ground zone) goes to Biome Hazards under the game's name for that source, so a source a game update adds still lands there. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
+  A hit nobody names is routed in this order: if a weapon worked out its damage just before, or handed it to the game's explosion code, it is that weapon's (the game already counts it in the weapon's total, so it only joins the run total); if melee or an artifact's code is running, it goes to that source; otherwise it lands on the Environment row, as "Explosion" when it came from the game's explosion code. Rarer cases get their own row: Enemies (any other enemy hurting enemies) and Mutators. Whatever stays unnamed is described in the debug log so it can be named. Damage the game reports as the player's but with a map damage source (anything other than projectile, status, explosion or ground zone) goes to Biome Hazards under the game's name for that source, so a source a game update adds still lands there. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
 
 ## Run Review
 Opens on the end screen, or with F8 from the menu. Two pages, switched with the tabs at the top or Tab.
@@ -157,12 +157,12 @@ Status and threat lines:
 
 Hook lines:
 - `Hook on X was called for a Y` the first time a hook is reached from another class's code, and `Hook calls ignored as not the hooked class` with the counts at the end of a run.
-- `Artifact hooks: N methods on M artifacts` at start, `Artifact X` the first time each one runs, and `Source credited: X` when a melee or artifact source first gets something.
+- `Artifact hooks: N methods on M artifacts` and `Map block hooks: N methods on M kinds of block` at start, `Artifact X` the first time each one runs, and `Source credited: X` when a melee or artifact source first gets something.
 - `Unknown damage type / damage source / status N` if a game update adds a value the mod doesn't know.
 
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
-- The universal artifact hook, the hook class check and the new freeze counting are new in 0.5.7, and the Exploders row and per-hit weapon type split in 0.5.5. None of these have been checked in play yet.
+- Map block hooks and the routing of unnamed hits are new in 0.5.8 and not checked in play yet. The universal artifact hook and the hook class check were confirmed in a short 0.5.7 run; freezes, spreads and ground zones still need a run that uses them.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
 
 ## Contributing

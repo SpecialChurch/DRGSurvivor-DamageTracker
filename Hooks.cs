@@ -30,7 +30,8 @@ namespace DamageTracker
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
             }
-            PatchArtifacts();
+            PatchSearched("Artifact", nameof(ArtifactCode), Artifacts.Targets, typeof(ArtifactCode));
+            PatchSearched("Map block", nameof(BlockCode), Blocks.Targets, typeof(BlockCode));
             if (Settings.DebugLog.Value) NativeCode.Report(harmony);
         }
 
@@ -426,6 +427,135 @@ namespace DamageTracker
             private static IEnumerable<MethodBase> TargetMethods() => Real.For(nameof(EnvRedVine), Containing(typeof(Assets.Scripts.LevelGeneration.RedVineSystem), "Tick"));
             private static void Prefix(object __instance, out string __state) => __state = EnterEnv(__instance, nameof(EnvRedVine), "Red Vine");
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
+        }
+
+        // ---- map blocks ------------------------------------------------------------------------
+        // Every block the map is built from (subclasses of the game's MineableBlock): TNT detonators, Ommoran crystals,
+        // ground spikes, the Salt Pits falling rocks and the columns that drop them, glacial columns, and whatever a later
+        // update adds. While one's code runs, hits on enemies that are not the player's, and statuses and freezes, go to
+        // Biome Hazards under the block's own name (Tracker.BlockCtx). Being hit (TakeDamage, DamageTweening: where
+        // weapons and the pickaxe reach a block) is left out. 0.5.7 found falling rocks this way: mining a Salt Pits
+        // column dropped rocks that hit 21 enemies for 6,870 under plain "Environment".
+        private static class Blocks
+        {
+            // Keyed by the game's class, read from the object itself: a base class method (MineableBlock.Die) running for
+            // a falling rock is named after the rock.
+            private static readonly Dictionary<IntPtr, string> NameOf = new();
+
+            private static void Remember(Type t, string name)
+            {
+                try { var k = Il2CppClassPointerStore.GetNativeClassPointer(t); if (k != IntPtr.Zero) NameOf[k] = name; } catch (Exception) { }
+            }
+
+            public static List<MethodBase> Targets()
+            {
+                var sw = Stopwatch.StartNew();
+                var list = new List<MethodBase>();
+                int blocks = 0, skipped = 0;
+                var biomes = BiomePrefixes();
+                Type[] all;
+                try { all = typeof(Assets.Scripts.LevelGeneration.MineableBlock).Assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException e) { all = Array.FindAll(e.Types, x => x != null); }
+                foreach (var t in all)
+                {
+                    if (!t.IsClass || t.ContainsGenericParameters || !typeof(Assets.Scripts.LevelGeneration.MineableBlock).IsAssignableFrom(t)) continue;
+                    string name = Name(t.Name, biomes);
+                    Remember(t, name);
+                    blocks++;
+                    foreach (var m in AccessTools.GetDeclaredMethods(t))
+                    {
+                        if (!Plain(m) || m.Name == "TakeDamage" || m.Name == "DamageTweening") continue;
+                        if (NativeCode.Hookable(m, t.Name, true)) list.Add(m); else skipped++;
+                    }
+                    foreach (var mn in Coroutines(t, null))
+                    {
+                        if (!NativeCode.Hookable(mn, t.Name, true)) { skipped++; continue; }
+                        Remember(mn.DeclaringType, name);
+                        list.Add(mn);
+                    }
+                }
+                Plugin.L.LogInfo("Map block hooks: " + list.Count + " methods on " + blocks + " kinds of block (" + skipped + " left out as code the game may share), found in " + sw.ElapsedMilliseconds + " ms");
+                return list;
+            }
+
+            public static string Of(object o)
+            {
+                if (o is not Il2CppObjectBase b) return null;
+                try { return NameOf.TryGetValue(Marshal.ReadIntPtr(b.Pointer), out var n) ? n : null; } catch (Exception) { return null; }
+            }
+
+            // The biome names the game's code uses in class names ("SaltPits", from BiomeDataSaltPits), longest first.
+            private static List<string> BiomePrefixes()
+            {
+                var list = new List<string>();
+                try
+                {
+                    foreach (var t in typeof(BiomeData).Assembly.GetTypes())
+                        if (t.IsSubclassOf(typeof(BiomeData)) && t.Name.StartsWith("BiomeData") && t.Name.Length > 9) list.Add(t.Name.Substring(9));
+                }
+                catch (Exception) { }
+                list.Sort((a, b) => b.Length.CompareTo(a.Length));
+                return list;
+            }
+
+            // "SaltPitsFallingRock" to "Falling Rock" (the biome is dropped when a name is left), "TNTDetonator" to
+            // "TNT Detonator".
+            private static string Name(string cls, List<string> biomes)
+            {
+                foreach (var b in biomes)
+                    if (cls.StartsWith(b) && cls.Length > b.Length && Words(cls.Substring(b.Length)).Contains(" ")) { cls = cls.Substring(b.Length); break; }
+                return Words(cls);
+            }
+
+            private static string Words(string s)
+            {
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < s.Length; i++)
+                {
+                    char c = s[i];
+                    bool up = char.IsUpper(c);
+                    if (i > 0 && up && (char.IsLower(s[i - 1]) || (i + 1 < s.Length && char.IsLower(s[i + 1]) && char.IsUpper(s[i - 1])))) sb.Append(' ');
+                    sb.Append(c);
+                }
+                return sb.ToString();
+            }
+        }
+
+        private static class BlockCode
+        {
+            private static void Prefix(object __instance, out string __state)
+            {
+                string name = Real.Is(__instance, nameof(BlockCode)) ? Blocks.Of(__instance) : null;
+                __state = name != null ? Tracker.EnterBlock(name) : Tracker.BlockCtx;
+            }
+
+            private static void Finalizer(string __state) => Tracker.LeaveBlock(__state);
+        }
+
+        // The game's explosion code, used by weapons, exploders, TNT and the like. It only names a hit nobody else
+        // claims: "Explosion", or the weapon it was handed (see Tracker.HitStart).
+        [HarmonyPatch]
+        private static class Explosions
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(ExplosionHandler), "Explode", "ExplodeShrapnel");
+
+            private static void Prefix(ExplosionHandler __instance, WeaponHandler __0, out Tracker.Blast __state)
+            {
+                __state = Real.Is<ExplosionHandler>(__instance) ? Tracker.EnterExplosion(__0) : Tracker.CurrentBlast();
+            }
+
+            private static void Finalizer(Tracker.Blast __state) => Tracker.LeaveExplosion(__state);
+        }
+
+        [HarmonyPatch(typeof(ExplosionHandler), "DoMiningKillDamage")]
+        private static class MiningExplosion
+        {
+            private static void Prefix(ExplosionHandler __instance, out Tracker.Blast __state)
+            {
+                __state = Real.Is<ExplosionHandler>(__instance) ? Tracker.EnterExplosion(null) : Tracker.CurrentBlast();
+            }
+
+            private static void Finalizer(Tracker.Blast __state) => Tracker.LeaveExplosion(__state);
         }
 
         // ---- run state, damage ledger, crits ------------------------------------------------
@@ -953,24 +1083,25 @@ namespace DamageTracker
             }
         }
 
-        // Each artifact method is patched on its own, so one the patcher cannot handle does not take the rest with it.
-        private static void PatchArtifacts()
+        // Hooks found by a search (artifacts, map blocks) are patched one method at a time, so one the patcher cannot
+        // handle does not take the rest with it.
+        private static void PatchSearched(string what, string key, Func<List<MethodBase>> search, Type patch)
         {
             List<MethodBase> targets;
-            try { targets = new List<MethodBase>(Real.For(nameof(ArtifactCode), Artifacts.Targets())); }
-            catch (Exception e) { Plugin.L.LogWarning("Artifact hooks failed: " + e.Message); return; }
-            var prefix = new HarmonyMethod(AccessTools.Method(typeof(ArtifactCode), "Prefix"));
-            var finalizer = new HarmonyMethod(AccessTools.Method(typeof(ArtifactCode), "Finalizer"));
+            try { targets = new List<MethodBase>(Real.For(key, search())); }
+            catch (Exception e) { Plugin.L.LogWarning(what + " hooks failed: " + e.Message); return; }
+            var prefix = new HarmonyMethod(AccessTools.Method(patch, "Prefix"));
+            var finalizer = new HarmonyMethod(AccessTools.Method(patch, "Finalizer"));
             int failed = 0;
             foreach (var m in targets)
             {
                 try { harmony.Patch(m, prefix: prefix, finalizer: finalizer); }
                 catch (Exception e)
                 {
-                    if (failed++ < 5) Plugin.L.LogWarning("Artifact hook " + m.DeclaringType?.Name + "." + m.Name + " failed: " + e.Message);
+                    if (failed++ < 5) Plugin.L.LogWarning(what + " hook " + m.DeclaringType?.Name + "." + m.Name + " failed: " + e.Message);
                 }
             }
-            if (failed > 0) Plugin.L.LogWarning("Artifact hooks: " + failed + " of " + targets.Count + " could not be applied");
+            if (failed > 0) Plugin.L.LogWarning(what + " hooks: " + failed + " of " + targets.Count + " could not be applied");
         }
 
         private static class ArtifactCode

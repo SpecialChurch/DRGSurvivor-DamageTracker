@@ -102,10 +102,12 @@ namespace DamageTracker
             EnvPending.Clear();
             AttackerName.Clear();
             hitDepth = 0;
-            hitsPlayer = hitsNoAttackerPlayer = hitsEnv = envKills = strayKills = selfExploded = typedHits = 0;
-            strayHp = 0;
+            hitsPlayer = hitsNoAttackerPlayer = hitsEnv = envKills = strayKills = selfExploded = typedHits = hitsSource = hitsWeaponQuiet = 0;
+            strayHp = dmgSource = dmgWeaponQuiet = 0;
+            blast = default;
             rollSrc = null;
             EnvCtx = null;
+            BlockCtx = null;
             Array.Clear(Loose, 0, Loose.Length);
             Array.Clear(LooseRaw, 0, LooseRaw.Length);
             Array.Clear(LooseSeen, 0, LooseSeen.Length);
@@ -232,12 +234,17 @@ namespace DamageTracker
         // The names are parts. Each part belongs to one row (EnvGroup): Exploders, Biome Hazards, Supply Pod, and the rare
         // Enemies, Mutators and Environment. A row keeps its parts' totals (Parts) for the tooltips and the run file.
 
+        // Where a measured hit goes: an environment part, the source whose code was running (Credit), or only the run
+        // total (a weapon's hit the game counted for the weapon but did not report as the player's).
+        private enum Goes { Env, Source, TotalOnly }
+
         private struct HitFrame
         {
             public IntPtr Enemy; public long HpBefore; public string Name; public int Type; public bool Player, Env;
+            public Goes To; public SourceRec Credit;
             public Enemy Who; public EDamageSource Src; public EDamageType DmgType;   // for the log only
         }
-        private struct EnvHit { public IntPtr Enemy; public long Damage; public string Name; public int Type; public bool Kill; }
+        private struct EnvHit { public IntPtr Enemy; public long Damage; public string Name; public int Type; public bool Kill; public Goes To; public SourceRec Credit; }
         private static readonly HitFrame[] HitStack = new HitFrame[16];
         private static int hitDepth;
         private static readonly List<EnvHit> EnvPending = new();
@@ -245,12 +252,35 @@ namespace DamageTracker
         private static readonly Dictionary<string, SourceRec> EnvByName = new();
         private static readonly double[] HazLedger = new double[6], EnvOnly = new double[6];
         private static readonly HashSet<string> EnvTraced = new();
-        private static long hitsPlayer, hitsNoAttackerPlayer, hitsEnv, envKills, strayKills, selfExploded;
-        private static double strayHp;
+        private static long hitsPlayer, hitsNoAttackerPlayer, hitsEnv, envKills, strayKills, selfExploded, hitsSource, hitsWeaponQuiet;
+        private static double strayHp, dmgSource, dmgWeaponQuiet;
+
+        // The game's explosion code (ExplosionHandler) running, and the weapon it was handed, if any. Used only to name a
+        // hit nobody else claims.
+        public struct Blast { public int Depth; public SourceRec Weapon; }
+        private static Blast blast;
+
+        public static Blast EnterExplosion(WeaponHandler h)
+        {
+            var prev = blast;
+            SourceRec w = null;
+            try { if (h != null) w = Weapon(h); } catch (Exception) { }
+            blast = new Blast { Depth = prev.Depth + 1, Weapon = w ?? prev.Weapon };
+            return prev;
+        }
+
+        public static void LeaveExplosion(Blast prev) => blast = prev;
+        public static Blast CurrentBlast() => blast;
         public static string EnvCtx;   // the map feature or exploder whose code is running, if any
 
         public static string EnterEnv(string name) { var prev = EnvCtx; EnvCtx = name; return prev; }
         public static void LeaveEnv(string prev) => EnvCtx = prev;
+
+        // A map block's code running (see Hooks.Blocks). It names hits, statuses and freezes that are not the player's;
+        // unlike EnvCtx it never takes damage the game reports as the player's, so a mining perk stays with the player.
+        public static string BlockCtx;
+        public static string EnterBlock(string name) { var prev = BlockCtx; BlockCtx = name; return prev; }
+        public static void LeaveBlock(string prev) => BlockCtx = prev;
 
         // The row a part is shown on.
         public static string EnvGroup(string part)
@@ -264,6 +294,8 @@ namespace DamageTracker
                     return part;
                 case "Mutator":
                     return "Mutators";
+                case "Explosion":
+                    return "Environment";
                 default:
                     return "Biome Hazards";
             }
@@ -319,9 +351,21 @@ namespace DamageTracker
             }
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
-            string name = EnvCtx ?? who ?? HazardName(src);
-            HitStack[i] = new HitFrame { Enemy = e.Pointer, HpBefore = hp, Type = Names.Dmg(type), Env = true, Name = name ?? "Environment", Who = e, Src = src, DmgType = type };
-            if (name == null) EnvTrace(src, type);
+            // Named by the map feature or block whose code runs, the enemy that dealt it, or the game's damage source.
+            // Nobody named: a weapon that just worked out this hit's damage, or handed it to an explosion, dealt it (the
+            // game counts it in the weapon's own total, so it only joins the run total); else the melee or artifact
+            // whose code runs dealt it; else it is an explosion or plain Environment, and logged.
+            string name = EnvCtx ?? BlockCtx ?? who ?? HazardName(src);
+            var to = Goes.Env;
+            SourceRec credit = null;
+            if (name == null)
+            {
+                if ((ws != null && e.Pointer == wt) || blast.Weapon != null) { to = Goes.TotalOnly; credit = ws != null && e.Pointer == wt ? ws : blast.Weapon; }
+                else if (Ctx != null) { to = Goes.Source; credit = Ctx; }
+                else if (blast.Depth > 0) name = "Explosion";
+            }
+            HitStack[i] = new HitFrame { Enemy = e.Pointer, HpBefore = hp, Type = Names.Dmg(type), Env = true, Name = name ?? credit?.Name ?? "Environment", To = to, Credit = credit, Who = e, Src = src, DmgType = type };
+            if (name == null && credit == null) EnvTrace(src, type);
         }
 
         // Enemy.TakeDamage, after the hit.
@@ -339,7 +383,7 @@ namespace DamageTracker
             long d = h.HpBefore - Math.Max(0L, after);
             if (d <= 0) return;
             NextFrame();
-            EnvPending.Add(new EnvHit { Enemy = h.Enemy, Damage = d, Name = h.Name, Type = h.Type });
+            EnvPending.Add(new EnvHit { Enemy = h.Enemy, Damage = d, Name = h.Name, Type = h.Type, To = h.To, Credit = h.Credit });
         }
 
         // Enemy.Die. Most deaths come from a hit and the enemy has no health left by now. One with health left was killed
@@ -355,6 +399,21 @@ namespace DamageTracker
             if (EnvCtx == "Exploders" && IsExploder(e)) { selfExploded++; return; }
             NextFrame();
             EnvPending.Add(new EnvHit { Enemy = e.Pointer, Damage = hp, Name = EnvCtx, Type = -1, Kill = true });
+        }
+
+        // The source for a status or freeze that is not a weapon's: the map feature or block whose code runs, or the source
+        // the hit in progress goes to when it is not the player's. A weapon's hit with no attacker returns nothing, since
+        // the weapon's own status count covers it.
+        private static SourceRec OtherSource()
+        {
+            if (EnvCtx != null) return EnvSource(EnvCtx);
+            if (BlockCtx != null) return EnvSource(BlockCtx);
+            if (hitDepth <= 0 || hitDepth > HitStack.Length) return null;
+            var h = HitStack[hitDepth - 1];
+            if (!h.Env || h.Player) return null;
+            if (h.To == Goes.Env) return EnvSource(h.Name);
+            if (h.To == Goes.Source) return h.Credit;
+            return null;
         }
 
         private static bool IsExploder(Enemy e)
@@ -378,6 +437,23 @@ namespace DamageTracker
             for (int i = 0; i < EnvPending.Count; i++)
             {
                 var h = EnvPending[i];
+                if (h.To == Goes.TotalOnly)
+                {
+                    r.Total += h.Damage;
+                    hitsWeaponQuiet++;
+                    dmgWeaponQuiet += h.Damage;
+                    continue;
+                }
+                if (h.To == Goes.Source && h.Credit != null)
+                {
+                    Use(h.Credit);
+                    h.Credit.Total += h.Damage;
+                    if (h.Type >= 0) h.Credit.Dmg[h.Type] += h.Damage;
+                    r.Total += h.Damage;
+                    hitsSource++;
+                    dmgSource += h.Damage;
+                    continue;
+                }
                 EnvAdd(h.Name, h.Damage, h.Type);
                 if (h.Type >= 0) EnvOnly[h.Type] += h.Damage;
                 r.Total += h.Damage;
@@ -497,6 +573,8 @@ namespace DamageTracker
                 }
             }
             if (selfExploded > 0) sb.Append(" | exploders that went off: ").Append(selfExploded);
+            if (hitsSource > 0) sb.Append(" | hits with no attacker inside melee or artifact code, credited to it: ").Append(hitsSource).Append(" (").Append(Fmt.Num(dmgSource)).Append(')');
+            if (hitsWeaponQuiet > 0) sb.Append(" | weapon hits with no attacker (in the weapon's own total, added to the run total only): ").Append(hitsWeaponQuiet).Append(" (").Append(Fmt.Num(dmgWeaponQuiet)).Append(')');
             if (strayKills > 0) sb.Append(" | enemies killed outright with no known cause: ").Append(strayKills).Append(" (").Append(Fmt.Num(strayHp)).Append(" health)");
             Plugin.L.LogInfo(sb.ToString());
         }
@@ -813,9 +891,9 @@ namespace DamageTracker
                 return;
             }
             if (Ctx != null && (Ctx.Type < 0 || Names.StatusType[type] == Ctx.Type)) { Use(Ctx); Place(Ctx, type, disp, raw); return; }
-            // A map feature's code, or a hit by one (an exploder blowing up), applying it.
-            string env = EnvCtx ?? (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player ? HitStack[hitDepth - 1].Name : null);
-            if (env != null) { Place(EnvSource(env), type, disp, raw); return; }
+            // A map feature's or block's code, or a hit that is not the player's (an exploder blowing up), applying it.
+            var other = OtherSource();
+            if (other != null) { Use(other); Place(other, type, disp, raw); return; }
             Loose[type] += disp;
             LooseRaw[type] += raw;
             Pending.Add(new Unplaced { Type = type, Disp = disp, Raw = raw });
@@ -1032,8 +1110,7 @@ namespace DamageTracker
             var s = StatusCtx != null ? Weapon(StatusCtx) : null;
             if (s != null) s.Frozen++;
             else if (Ctx != null) { Use(Ctx); Ctx.Frozen++; }
-            else if (EnvCtx != null) EnvSource(EnvCtx).Frozen++;
-            else if (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Env && !HitStack[hitDepth - 1].Player) EnvSource(HitStack[hitDepth - 1].Name).Frozen++;
+            else if (OtherSource() is SourceRec other) { Use(other); other.Frozen++; }
             else { LooseFrozen++; Trace(6, 0); }
         }
 
