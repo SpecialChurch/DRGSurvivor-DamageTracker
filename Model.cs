@@ -65,6 +65,7 @@ namespace DamageTracker
         public int MaxThreat;
         public string Mission, Biome;   // the game's mission type (Elimination, Escort, EggHunt, Pursuit) and biome name
         public int Hazard = -1;         // the game's hazard level index
+        public bool Resumed;            // continued from the game's mid-run save; weapons' damage from before it is left out
         public long Rolls, Crits, Supers;
         public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
         public double[] StatusGlobal = new double[7];

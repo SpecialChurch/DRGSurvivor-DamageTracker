@@ -92,7 +92,8 @@ namespace DamageTracker
 
         private static void Start()
         {
-            Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.Now };
+            // Start is kept in UTC, so a shared run file doesn't carry the player's time zone. Id stays local, for the file name.
+            Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.UtcNow };
             Array.Clear(Cat, 0, Cat.Length);
             Array.Clear(CatSum, 0, CatSum.Length);
             Array.Clear(Dot, 0, Dot.Length);
@@ -129,6 +130,7 @@ namespace DamageTracker
             ctxSum = 0;
             Weapons.Clear();
             ByPtr.Clear();
+            Carried.Clear();
             Ignored.Clear();
             meleeSrc = null;
             Hooks.NewRun();
@@ -391,13 +393,16 @@ namespace DamageTracker
 
         // Enemy.Die. Most deaths come from a hit and the enemy has no health left by now. One with health left was killed
         // outright: inside a map feature's code that is its damage, anywhere else it is only counted for the report. An
-        // exploder dying inside exploder code is the exploder going off, not damage to it.
+        // exploder dying with health left, unless a pod or other feature is landing on it, is the exploder going off, not
+        // damage to it. That usually happens outside the exploder hooks: its Explode() is too small to hook (a few
+        // instructions the game shares), and in 0.5.11 every "killed outright with no known cause" in a run was an exploder.
         public static void Killed(Enemy e)
         {
             if (Run == null || e == null) return;
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
             if (hp <= 0) return;
+            if ((EnvCtx == null || EnvCtx == "Exploders") && IsExploder(e)) { selfExploded++; return; }
             if (EnvCtx == null)
             {
                 strayKills++;
@@ -406,7 +411,6 @@ namespace DamageTracker
                     Plugin.L.LogInfo("Enemy killed outright with no known cause at " + Fmt.Time(Clock) + ": " + EnemyName(e) + " with " + Fmt.Num(hp) + " health left, " + Where());
                 return;
             }
-            if (EnvCtx == "Exploders" && IsExploder(e)) { selfExploded++; return; }
             NextFrame();
             EnvPending.Add(new EnvHit { Enemy = e.Pointer, Damage = hp, Name = EnvCtx, Type = -1, Kill = true });
         }
@@ -815,17 +819,49 @@ namespace DamageTracker
             catch (Exception) { return null; }
         }
 
+        // A run continued from the game's mid-run save: its weapons come back carrying the damage, statuses and active time
+        // they had before the save, while the mod's run starts from nothing. What a handler carried in is set aside the
+        // first time its active time is longer than the mod's run has lasted (plus a few seconds), which a weapon in a
+        // fresh run never is. Without this, a continued run in 0.5.11 showed a weapon at 6,018 DPS against the game's 583.
+        private struct CarriedIn { public double Total, Stacks; public float Time; }
+        private static readonly Dictionary<IntPtr, CarriedIn> Carried = new();
+
+        private static void Measure(WeaponHandler h, out double total, out double dps, out double stacks, out float time)
+        {
+            total = h.TrackedTotalDamage;
+            dps = h.TrackedDPS;
+            stacks = h.TrackedStatusEffectStacks;
+            time = h.TrackedTime;
+            if (!Carried.TryGetValue(h.Pointer, out var c))
+            {
+                if (Run == null || time <= Clock + 5f) return;
+                c = new CarriedIn { Total = total, Stacks = stacks, Time = time };
+                Carried[h.Pointer] = c;
+                if (!Run.Resumed)
+                {
+                    Run.Resumed = true;
+                    Plugin.L.LogInfo("Run continued from a save: a weapon came back with " + time.ToString("0") + " s of active time at " + Fmt.Time(Clock) + ". What weapons carried in from before the save is left out of this run.");
+                }
+            }
+            total -= c.Total;
+            stacks -= c.Stacks;
+            time -= c.Time;
+            dps = time > 1f ? total / time : 0;
+        }
+
         public static void WeaponGone(WeaponHandler h)
         {
             if (Ignored.Count > 0) Ignored.Remove(h.Pointer); // the address can be reused by a later handler
             if (!ByPtr.TryGetValue(h.Pointer, out var s)) return;
             try
             {
-                s.DeadTotal += h.TrackedTotalDamage;
-                s.DeadStacks += h.TrackedStatusEffectStacks;
-                s.DeadTime = Math.Max(s.DeadTime, h.TrackedTime);
+                Measure(h, out double total, out _, out double stacks, out float time);
+                s.DeadTotal += total;
+                s.DeadStacks += stacks;
+                s.DeadTime = Math.Max(s.DeadTime, time);
             }
             catch (Exception) { }
+            Carried.Remove(h.Pointer);
             s.Live.Remove(h);
             ByPtr.Remove(h.Pointer);
         }
@@ -1209,11 +1245,11 @@ namespace DamageTracker
                     {
                         try
                         {
-                            var h = s.Live[j];
-                            t += h.TrackedTotalDamage;
-                            d += h.TrackedDPS;
-                            st += h.TrackedStatusEffectStacks;
-                            time = Math.Max(time, h.TrackedTime);
+                            Measure(s.Live[j], out double ht, out double hd, out double hs, out float hm);
+                            t += ht;
+                            d += hd;
+                            st += hs;
+                            time = Math.Max(time, hm);
                         }
                         catch (Exception) { }
                     }

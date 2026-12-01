@@ -59,8 +59,11 @@ namespace DamageTracker
         private void OnGUI()
         {
             float now = Time.unscaledTime;
-            // Styles are built in the menu, so the first run does not pay for it. GUI calls only work in here.
-            if (!warmed && Tracker.State == EGameState.MENU && now > 3f && Event.current.type == EventType.Repaint)
+            // Styles are built before the first run, so its first HUD frame does not pay for it: in the menu, or on the loading
+            // or shop screen when the game continues a saved run without showing the menu (0.5.11 then took 164 ms on the
+            // run's first frame). GUI calls only work in here.
+            var st = Tracker.State;
+            if (!warmed && st != EGameState.SPLASH && st != EGameState.CORE_INTRO && st != EGameState.CORE && now > 3f && Event.current.type == EventType.Repaint)
             {
                 warmed = true;
                 try { Hud.Warm(); } catch (Exception e) { Guard.Fail("Warm up", e); }

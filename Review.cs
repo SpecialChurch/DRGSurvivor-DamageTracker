@@ -849,7 +849,8 @@ namespace DamageTracker
             if (run != null)
             {
                 string where = string.IsNullOrEmpty(run.Mission) ? "" : run.Mission + (string.IsNullOrEmpty(run.Biome) ? "" : ", " + run.Biome) + "   ·   ";
-                string meta = run.Start.ToString("yyyy-MM-dd HH:mm", Inv) + "   ·   " + where + Fmt.Time(D.Dur) + "   ·   " + Fmt.Short(run.Total) + " damage   ·   " + D.Stages.Count + (D.Stages.Count == 1 ? " depth" : " depths");
+                // Start is UTC since 0.5.12; older files kept local time with its offset, and ToLocalTime handles both.
+                string meta = run.Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Inv) + "   ·   " + where + (run.Resumed ? "continued from a save   ·   " : "") + Fmt.Time(D.Dur) + "   ·   " + Fmt.Short(run.Total) + " damage   ·   " + D.Stages.Count + (D.Stages.Count == 1 ? " depth" : " depths");
                 float mw = Txt.Width(meta, Txt.Body, Fs(14));
                 T(new Rect(mx, plate.y, mw + 4, plate.height), meta, 14, Txt.Dim);
                 mx += mw + 14 * u;

@@ -7,7 +7,7 @@ body:
       value: |
         Before you post: turn on DebugLog in the mod's General settings (ModMenu, or BepInEx/config/turtle12.drgsurvivor.damagetracker.cfg), restart the game and play until it happens again. The log then has what we need.
 
-        LogOutput.log is in your mod manager profile's BepInEx folder (r2modman: Settings, then Browse profile folder). It has your Windows user name in its file paths; find and replace it before attaching if you'd rather keep it private.
+        LogOutput.log is in your mod manager profile's BepInEx folder (r2modman: Settings, then Browse profile folder), with ErrorLog.log next to it after a crash. LogOutput.log has your Windows user name in a file path and ErrorLog.log has your Steam ID; remove them before attaching if you'd rather keep them private.
   - type: input
     id: version
     attributes:

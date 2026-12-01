@@ -62,7 +62,7 @@ Read only. It doesn't change any game values, so achievements should still work.
 - For anything about a run's numbers, attach that run's file too
   - The newest run-....json in %USERPROFILE%\AppData\LocalLow\Funday Games\DRG Survivor\DamageTracker\runs
 - Say which mod version, the mission and biome, what happened and what you expected
-- The log has your Windows user name in its file paths. Find and replace it before posting if you'd rather keep it private.
+- LogOutput.log has your Windows user name in a file path and ErrorLog.log has your Steam ID. Remove them before posting if you'd rather keep them private.
 
 ## Source
 - Code, issues and build notes: https://github.com/SpecialChurch/DRGSurvivor-DamageTracker
