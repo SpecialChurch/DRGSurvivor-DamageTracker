@@ -5,3 +5,5 @@ package/
 *.user
 *.zip
 build-log.txt
+build/
+publish.toml

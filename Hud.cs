@@ -107,7 +107,8 @@ namespace DamageTracker
                 parts.Append(parts.Length > 0 ? ", " : "").Append(what).Append(' ').Append(((now - tp) * Perf.Ms).ToString("0.0"));
                 tp = now;
             }
-            try { Styles.Body.Draw(r, sample, false, false, false, false); } catch (Exception) { }
+            // The string overload of GUIStyle.Draw is stripped from some installs; the GUIContent one is not.
+            try { Styles.Body.Draw(r, new GUIContent(sample), false, false, false, false); } catch (Exception) { }
             Lap("first plain label");
             Styles.Draw(r, sample, Styles.Body, Styles.BodyD); Lap("body");
             Styles.Draw(r, sample, Styles.Num, Styles.NumD); Lap("numbers");

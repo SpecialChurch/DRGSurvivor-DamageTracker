@@ -1,0 +1,77 @@
+# Uploads each GitHub release's zip to Thunderstore, so r2modman users get the update.
+# The zip is built on a PC by package.bat (it needs the game's interop DLLs), so this job builds nothing.
+#
+# One-time setup, in the repo's Settings > Secrets and variables > Actions:
+#   Secret   TCLI_AUTH_TOKEN     a Thunderstore service account token (thunderstore.io > Settings > Teams > team > Service Accounts)
+#   Variable THUNDERSTORE_TEAM   the Thunderstore team name, exactly as on Thunderstore
+# To upload a release that already exists: Actions > Publish to Thunderstore > Run workflow, with its tag.
+
+name: Publish to Thunderstore
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload, for example v0.5.9"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thunderstore
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TEAM: ${{ vars.THUNDERSTORE_TEAM }}
+      TCLI_AUTH_TOKEN: ${{ secrets.TCLI_AUTH_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check setup
+        run: |
+          if [ -z "$TCLI_AUTH_TOKEN" ]; then echo "::error::Repo secret TCLI_AUTH_TOKEN is not set (Thunderstore service account token)."; exit 1; fi
+          if [ -z "$TEAM" ]; then echo "::error::Repo variable THUNDERSTORE_TEAM is not set (Thunderstore team name)."; exit 1; fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install tcli
+        run: dotnet tool install -g tcli --version 0.2.4
+
+      - name: Download the release zip
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir dist
+          set -- dist/*.zip
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then echo "::error::Expected one zip on release $TAG, found: $*"; exit 1; fi
+          echo "ZIP=$1" >> "$GITHUB_ENV"
+
+      - name: Check the zip matches the tag
+        run: |
+          VER="${TAG#v}"
+          for f in manifest.json icon.png README.md DamageTracker.dll; do
+            unzip -l "$ZIP" "$f" > /dev/null || { echo "::error::$ZIP has no $f at its root"; exit 1; }
+          done
+          MV=$(unzip -p "$ZIP" manifest.json | sed '1s/^\xEF\xBB\xBF//' | jq -r .version_number)
+          if [ "$MV" != "$VER" ]; then echo "::error::manifest.json in the zip says $MV but the tag is $TAG"; exit 1; fi
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      # tcli rejects --package-namespace / --package-version together with --file, so they go into a copy of the config.
+      - name: Fill in team and version
+        run: |
+          sed -e "s/^namespace = .*/namespace = \"$TEAM\"/" -e "s/^versionNumber = .*/versionNumber = \"$VER\"/" thunderstore.toml > publish.toml
+          grep -E '^(namespace|versionNumber) = ' publish.toml
+
+      - name: Publish
+        run: tcli publish --config-path publish.toml --file "$ZIP"

@@ -81,6 +81,16 @@ That builds the mod and drops `Turtle-12-DamageTracker-<version>.zip` in the pro
 
 When the version in `manifest.json` is new, it also publishes that zip as a GitHub release. That needs `gh`, and the code committed and pushed first. `.\package.ps1 -NoRelease` skips it.
 
+## Publishing to Thunderstore
+Each published GitHub release is uploaded to Thunderstore by `.github/workflows/thunderstore.yml`, so r2modman users get it as a normal update. The job uploads the release's zip as it is: it builds nothing, since the build needs the game's interop DLLs. Prereleases are skipped. Settings live in `thunderstore.toml` (community `deep-rock-galactic-survivor`, category `mods`). The BepInEx dependency in `manifest.json` makes r2modman install BepInExPack IL2CPP along with the mod.
+
+One-time setup:
+1. Create a team at https://thunderstore.io/teams/. The team name can't be changed later and becomes part of the mod's ID, and it allows only letters, digits and `_`.
+2. Under Settings > Teams > (team) > Service Accounts, add a service account and copy its token. It's shown only once.
+3. In this repo's Settings > Secrets and variables > Actions, add the secret `TCLI_AUTH_TOKEN` (the token) and the variable `THUNDERSTORE_TEAM` (the team name, exactly as written on Thunderstore).
+
+To upload a release that already exists, such as the first one, go to Actions > Publish to Thunderstore > Run workflow and enter its tag (`v0.5.9`). Thunderstore refuses a version number it already has, so every release needs a new version.
+
 For quick testing, `dotnet build` skips the zip and copies the DLL straight into the profile's plugins folder.
 
 Different profile or location:
@@ -125,6 +135,7 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
 | `package.ps1`, `package.bat` | Build and zip for r2modman |
 | `manifest.json`, `icon.png` | Thunderstore package info |
+| `thunderstore.toml`, `.github/workflows/thunderstore.yml` | Uploads each GitHub release to Thunderstore |
 
 ## How It Works
 The game's interop assembly is just stubs, so its logic can't be read. The mod puts Harmony patches on a small set of methods and reads the game's own counters.

@@ -1,7 +1,9 @@
 {
   "name": "DamageTracker",
-  "version_number": "0.5.9",
+  "version_number": "0.5.10",
   "website_url": "",
   "description": "In run damage meter for Deep Rock Galactic Survivor: damage and DPS per source, status application, crits, and a two page post run review. Uses the game's own icons and fonts. Read only.",
-  "dependencies": []
+  "dependencies": [
+    "BepInEx-BepInExPack_IL2CPP-6.0.788"
+  ]
 }
