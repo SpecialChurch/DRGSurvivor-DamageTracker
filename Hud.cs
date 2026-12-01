@@ -96,17 +96,29 @@ namespace DamageTracker
             Bracket(r.x, r.y, r.height);
             long t2 = Stopwatch.GetTimestamp();
 
+            // Each text call is timed on its own: the text step grew from 126 ms (0.5.4) to 2.1 s (0.5.8), and the
+            // breakdown says whether one font, the effect copies, or the first use of the text path is the cost.
             const string sample = "Warm up 0123456789 %.,";
-            Styles.Draw(r, sample, Styles.Body, Styles.BodyD);
-            Styles.Draw(r, sample, Styles.Num, Styles.NumD);
-            Styles.Draw(r, sample, Styles.Head, Styles.HeadD);
+            var parts = new System.Text.StringBuilder();
+            long tp = Stopwatch.GetTimestamp();
+            void Lap(string what)
+            {
+                long now = Stopwatch.GetTimestamp();
+                parts.Append(parts.Length > 0 ? ", " : "").Append(what).Append(' ').Append(((now - tp) * Perf.Ms).ToString("0.0"));
+                tp = now;
+            }
+            try { Styles.Body.Draw(r, sample, false, false, false, false); } catch (Exception) { }
+            Lap("first plain label");
+            Styles.Draw(r, sample, Styles.Body, Styles.BodyD); Lap("body");
+            Styles.Draw(r, sample, Styles.Num, Styles.NumD); Lap("numbers");
+            Styles.Draw(r, sample, Styles.Head, Styles.HeadD); Lap("header");
             Styles.Draw(r, sample, Styles.ColL, Styles.ColLD);
-            Styles.Draw(r, sample, Styles.ColR, Styles.ColRD);
-            Styles.Draw(r, sample, Styles.Small, Styles.SmallD);
+            Styles.Draw(r, sample, Styles.ColR, Styles.ColRD); Lap("columns");
+            Styles.Draw(r, sample, Styles.Small, Styles.SmallD); Lap("small");
             TextStyles.Lbl(r, sample, Styles.HeadK);
-            TextStyles.Lbl(r, sample, Styles.NumK);
+            TextStyles.Lbl(r, sample, Styles.NumK); Lap("ink");
             Txt.Width(sample, Txt.Body, 14);
-            Txt.Draw(r, sample, Txt.Head, 14, Color.white);
+            Txt.Draw(r, sample, Txt.Head, 14, Color.white); Lap("review text");
             long t3 = Stopwatch.GetTimestamp();
 
             for (int i = 0; i < (int)Ico.Count; i++) Icons.Draw(r, Icons.Get((Ico)i), Color.white, true);
@@ -125,7 +137,7 @@ namespace DamageTracker
                 Plugin.L.LogInfo("Warm up took " + ((t6 - t0) * Perf.Ms).ToString("0.0") + " ms (styles " + ((t1 - t0) * Perf.Ms).ToString("0.0") +
                     ", shapes " + ((t2 - t1) * Perf.Ms).ToString("0.0") + ", text " + ((t3 - t2) * Perf.Ms).ToString("0.0") +
                     ", icons " + ((t4 - t3) * Perf.Ms).ToString("0.0") + ", lines " + ((t5 - t4) * Perf.Ms).ToString("0.0") +
-                    ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + ")");
+                    ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + "); text: " + parts + "; fonts " + Styles.Body.font?.name + " / " + Styles.Head.font?.name);
         }
 
         // The chip on the left of a row: the damage type's icon, or the melee, hazard or untracked symbol.

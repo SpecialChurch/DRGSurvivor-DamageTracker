@@ -27,8 +27,7 @@ namespace DamageTracker
             foreach (var t in typeof(Hooks).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
             {
                 if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick) || t == typeof(EnemyDeath)) continue;
-                try { harmony.CreateClassProcessor(t).Patch(); }
-                catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); }
+                PatchClass(t);
             }
             PatchSearched("Artifact", nameof(ArtifactCode), Artifacts.Targets, typeof(ArtifactCode));
             PatchSearched("Map block", nameof(BlockCode), Blocks.Targets, typeof(BlockCode));
@@ -41,12 +40,8 @@ namespace DamageTracker
         {
             if (zoneTickOn) return;
             zoneTickOn = true;
-            try
-            {
-                harmony.CreateClassProcessor(typeof(ZoneTick)).Patch();
-                Plugin.L.LogInfo("Ground zone tick hook applied");
-            }
-            catch (Exception e) { Plugin.L.LogWarning("Hook ZoneTick failed: " + e.Message); }
+            PatchClass(typeof(ZoneTick));
+            Plugin.L.LogInfo("Ground zone tick hook applied");
         }
 
         // Enemy deaths are only watched once a boss has spawned, since every kill in the run would otherwise call it.
@@ -54,8 +49,50 @@ namespace DamageTracker
         {
             if (enemyDeathOn) return;
             enemyDeathOn = true;
-            try { harmony.CreateClassProcessor(typeof(EnemyDeath)).Patch(); }
-            catch (Exception e) { Plugin.L.LogWarning("Hook EnemyDeath failed: " + e.Message); }
+            PatchClass(typeof(EnemyDeath));
+        }
+
+        // A hook class's targets are patched one by one rather than through Harmony's class processor, so each one goes
+        // through NativeCode.Claim first, and one that cannot be patched does not take the others with it.
+        private static void PatchClass(Type t)
+        {
+            List<MethodBase> targets;
+            try { targets = TargetsOf(t); }
+            catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " failed: " + e.Message); return; }
+            var prefix = PatchMethod(t, "Prefix");
+            var postfix = PatchMethod(t, "Postfix");
+            var finalizer = PatchMethod(t, "Finalizer");
+            foreach (var m in targets)
+            {
+                if (m == null || !NativeCode.Claim(m, t.Name)) continue;
+                try { harmony.Patch(m, prefix: prefix, postfix: postfix, finalizer: finalizer); }
+                catch (Exception e) { Plugin.L.LogWarning("Hook " + t.Name + " on " + m.DeclaringType?.Name + "." + m.Name + " failed: " + e.Message); }
+            }
+        }
+
+        private static HarmonyMethod PatchMethod(Type t, string name)
+        {
+            var m = AccessTools.DeclaredMethod(t, name);
+            return m != null ? new HarmonyMethod(m) : null;
+        }
+
+        // TargetMethods() if the class has one, otherwise the method its HarmonyPatch attributes name.
+        private static List<MethodBase> TargetsOf(Type t)
+        {
+            var tm = AccessTools.DeclaredMethod(t, "TargetMethods");
+            if (tm != null) return new List<MethodBase>((IEnumerable<MethodBase>)tm.Invoke(null, null));
+            Type decl = null;
+            string name = null;
+            Type[] args = null;
+            foreach (HarmonyPatch a in t.GetCustomAttributes(typeof(HarmonyPatch), false))
+            {
+                decl ??= a.info.declaringType;
+                name ??= a.info.methodName;
+                args ??= a.info.argumentTypes;
+            }
+            var m = decl != null && name != null ? AccessTools.Method(decl, name, args) : null;
+            if (m == null) throw new Exception("target " + decl?.Name + "." + name + " not found");
+            return new List<MethodBase> { m };
         }
 
         private static IEnumerable<MethodBase> Methods(Type type, params string[] names)
@@ -229,6 +266,26 @@ namespace DamageTracker
             private static extern IntPtr RtlLookupFunctionEntry(ulong pc, out ulong imageBase, IntPtr history);
 
             private static readonly Dictionary<Type, long> Centers = new();
+            private static readonly Dictionary<IntPtr, string> Claimed = new();
+
+            // Every hook goes through here before it is patched. The game's build merges methods that compile to the same
+            // code into one function, and two hooks on one function break the hooking library: in 0.5.8 the falling
+            // rock's Inject and another block's Inject were one function, both got hooked, and the game crashed when a
+            // Salt Pits column dropped rocks. So a method whose function is already hooked is left alone; the hook that
+            // is there runs for it too (and its class check decides whether the call is its own).
+            public static bool Claim(MethodBase m, string owner)
+            {
+                IntPtr code = Code(m, out _);
+                if (code == IntPtr.Zero) return true;   // no native function to share (a field accessor, say)
+                string name = m.DeclaringType?.Name + "." + m.Name;
+                if (Claimed.TryGetValue(code, out var first))
+                {
+                    Plugin.L.LogWarning("Not hooking " + name + " (" + owner + "): the game compiled it into the same function as " + first + ", which is already hooked");
+                    return false;
+                }
+                Claimed[code] = name;
+                return true;
+            }
 
             // Debug log: every hooked method whose code is small enough to be shared, explicit hooks included. Those are
             // still protected by the class check (Real), this says where it may matter.
@@ -1095,6 +1152,7 @@ namespace DamageTracker
             int failed = 0;
             foreach (var m in targets)
             {
+                if (!NativeCode.Claim(m, what + " search")) continue;
                 try { harmony.Patch(m, prefix: prefix, finalizer: finalizer); }
                 catch (Exception e)
                 {
