@@ -3,7 +3,8 @@
 #
 # One-time setup, in the repo's Settings > Secrets and variables > Actions:
 #   Secret   TCLI_AUTH_TOKEN     a Thunderstore service account token (thunderstore.io > Settings > Teams > team > Service Accounts)
-#   Variable THUNDERSTORE_TEAM   the Thunderstore team name, exactly as on Thunderstore
+#   THUNDERSTORE_TEAM            the Thunderstore team name, exactly as on Thunderstore, as a variable or a secret
+#                                (a variable shows the name in the job log, a secret shows ***)
 # To upload a release that already exists: Actions > Publish to Thunderstore > Run workflow, with its tag.
 
 name: Publish to Thunderstore
@@ -30,14 +31,14 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      TEAM: ${{ vars.THUNDERSTORE_TEAM }}
+      TEAM: ${{ vars.THUNDERSTORE_TEAM || secrets.THUNDERSTORE_TEAM }}
       TCLI_AUTH_TOKEN: ${{ secrets.TCLI_AUTH_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check setup
         run: |
           if [ -z "$TCLI_AUTH_TOKEN" ]; then echo "::error::Repo secret TCLI_AUTH_TOKEN is not set (Thunderstore service account token)."; exit 1; fi
-          if [ -z "$TEAM" ]; then echo "::error::Repo variable THUNDERSTORE_TEAM is not set (Thunderstore team name)."; exit 1; fi
+          if [ -z "$TEAM" ]; then echo "::error::THUNDERSTORE_TEAM is not set as a repo variable or secret (Thunderstore team name)."; exit 1; fi
 
       - uses: actions/checkout@v4
         with:

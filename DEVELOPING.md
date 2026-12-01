@@ -29,7 +29,7 @@ Each published GitHub release is uploaded to Thunderstore by `.github/workflows/
 One-time setup:
 1. Create a team at https://thunderstore.io/teams/. The team name can't be changed later and becomes part of the mod's ID, and it allows only letters, digits and `_`.
 2. Under Settings > Teams > (team) > Service Accounts, add a service account and copy its token. It's shown only once.
-3. In this repo's Settings > Secrets and variables > Actions, add the secret `TCLI_AUTH_TOKEN` (the token) and the variable `THUNDERSTORE_TEAM` (the team name, exactly as written on Thunderstore).
+3. In this repo's Settings > Secrets and variables > Actions, add the secret `TCLI_AUTH_TOKEN` (the token) and `THUNDERSTORE_TEAM` (the team name, exactly as written on Thunderstore) as a variable or a secret. The first upload (v0.5.11) failed because the workflow only read a variable and the team was saved as a secret; it reads either now.
 
 This is done: the team is SpecialChurch, so the mod is SpecialChurch-DamageTracker on Thunderstore. The team name shows as the author in mod managers, so the credit to Turtle-12 and SlyVitality lives in the description and README. Use those names anywhere the authors are mentioned. `websiteUrl` stays empty while the repo is private.
 
