@@ -239,8 +239,8 @@ namespace DamageTracker
             switch (e.keyCode)
             {
                 case KeyCode.Escape: open = false; return true;
-                case KeyCode.LeftArrow: idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; return true;
-                case KeyCode.RightArrow: idx = Mathf.Max(idx - 1, 0); shown = null; return true;
+                case KeyCode.LeftArrow: idx = Older(idx, runs.Count); shown = null; return true;
+                case KeyCode.RightArrow: idx = Newer(idx); shown = null; return true;
                 case KeyCode.UpArrow: if (page == 0) metric = (metric + 2) % 3; else laneMetric = 1 - laneMetric; return true;
                 case KeyCode.DownArrow: if (page == 0) metric = (metric + 1) % 3; else laneMetric = 1 - laneMetric; return true;
                 case KeyCode.Tab: page = 1 - page; return true;
@@ -860,10 +860,33 @@ namespace DamageTracker
 
             if (Button(R(1100, 16, 96, 32), "Briefing", page == 0)) page = 0;
             if (Button(R(1200, 16, 90, 32), "Lanes", page == 1)) page = 1;
-            if (Button(R(1306, 16, 36, 32), "<", false)) { idx = Mathf.Min(idx + 1, runs.Count - 1); shown = null; }
-            T(R(1344, 16, 100, 32), runs.Count == 0 ? "No runs" : "Run " + (idx + 1) + " of " + runs.Count, 14, Gfx.Amber, TextAnchor.MiddleCenter, Txt.Head);
-            if (Button(R(1446, 16, 36, 32), ">", false)) { idx = Mathf.Max(idx - 1, 0); shown = null; }
-            if (Button(R(1496, 16, 80, 32), "Close", false)) open = false;
+            RunStepper();
+            if (Button(R(1506, 16, 70, 32), "Close", false)) open = false;
+        }
+
+        // Runs are numbered oldest first, so the newest is "Run N / N" and the right button counts up toward it. The list
+        // itself is kept newest first (idx 0). The arrow keys step the same way.
+        private static int Older(int i, int count) => Mathf.Clamp(i + 1, 0, Mathf.Max(count - 1, 0));
+        private static int Newer(int i) => Mathf.Max(i - 1, 0);
+        private static string RunLabel(int i, int count) => count == 0 ? "No runs" : "Run " + (count - i) + " / " + count;
+
+        private static void RunStepper()
+        {
+            var older = R(1296, 16, 64, 32);
+            var newer = R(1436, 16, 64, 32);
+            if (idx < runs.Count - 1 ? Button(older, "< Older", false, 13) : Inert(older, "< Older", 13)) { idx = Older(idx, runs.Count); shown = null; }
+            T(R(1362, 16, 72, 32), RunLabel(idx, runs.Count), 13, Gfx.Amber, TextAnchor.MiddleCenter, Txt.Head);
+            if (idx > 0 ? Button(newer, "Newer >", false, 13) : Inert(newer, "Newer >", 13)) { idx = Newer(idx); shown = null; }
+        }
+
+        // A button with nowhere to go: drawn faded and never clicked.
+        private static bool Inert(Rect r, string label, float size)
+        {
+            float n = 6f * u;
+            Gfx.NotchFill(r, n, C(0x0E171A));
+            Gfx.NotchRim(r, n, A(Gfx.Amber, 0.18f));
+            T(r, label, size, A(Gfx.Amber, 0.3f), TextAnchor.MiddleCenter, Txt.Head);
+            return false;
         }
 
         // ---- Briefing -----------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 // Authors: Turtle-12 & SlyVitality
 // In run HUD, styled to sit with the game's own HUD: its soft dark fade, its hazard bracket, its amber and its fonts.
-// Rows are rebuilt four times a second; every frame only draws cached strings. While the game is paused the rows and
-// header chips answer the mouse with tooltips, so the icons can be learned without a manual.
+// Rows are rebuilt four times a second; every frame only draws cached strings. The rows and header chips answer the
+// mouse with tooltips, so the icons can be learned without a manual.
 //
 // Damage and status work the same way: a chip with the damage type icon on the left, a bar that is as long as the
 // source's DPS (or rate of status applications) against the top source, split by damage type or status, and the
@@ -297,7 +297,7 @@ namespace DamageTracker
                     Gfx.Fill(new Rect(r.x, r.yMax - 1, r.width, 1), new Color(1f, 1f, 1f, 0.08f));
                     Icons.Draw(new Rect(r.x + 4, r.y + 3, kh - 6, kh - 6), Icons.Get(c.Icon), c.Tint, true);
                     st.Draw(new Rect(r.x + kh + 2, r.y, cw - kh - 4, kh), c.Text, st.Small, st.SmallD);
-                    if (paused && r.Contains(mouse)) { tipKind = 0; tipId = c.Id; tipAnchor = r; }
+                    if (r.Contains(mouse)) { tipKind = 0; tipId = c.Id; tipAnchor = r; }
                     cx += cw + 5;
                 }
                 y += kh + 4;
@@ -322,7 +322,7 @@ namespace DamageTracker
             {
                 var r = Rows[i];
                 var rowRect = new Rect(x, y, w, bh);
-                bool hot = paused && rowRect.Contains(mouse);
+                bool hot = rowRect.Contains(mouse);
                 Gfx.Fill(new Rect(x + chipW, y, w - chipW, bh), new Color(0f, 0f, 0f, hot ? 0.45f : 0.25f));
                 Gfx.TypedBar(new Rect(x + chipW, y, (w - chipW) * Mathf.Clamp01(r.Fill), bh), r.Mix, r.Type, r.Col, 0.8f);
                 if (icons)
@@ -365,7 +365,7 @@ namespace DamageTracker
                 {
                     var r = SRows[i];
                     var rowRect = new Rect(x, y, w, bh);
-                    bool hot = paused && rowRect.Contains(mouse);
+                    bool hot = rowRect.Contains(mouse);
                     Gfx.Fill(new Rect(x + schip, y, w - schip, bh), new Color(0f, 0f, 0f, hot ? 0.45f : 0.25f));
                     Gfx.TypedBar(new Rect(x + schip, y, (w - schip) * Mathf.Clamp01(r.Fill), bh), r.Mix, r.Type, r.Col, 0.8f);
                     if (schip > 0)

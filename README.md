@@ -17,7 +17,7 @@ Read only. It doesn't change any game values, so achievements should still work.
   - Exploders blowing up other enemies, Biome Hazards (explosive plants, falling rocks, icicles, twisters, red vines, etc.) and pods landing on things (supply pods, Brood Harvest's exchange pods, the drop pod)
 - Chips under the header for crit rate, super crit rate, threat and depth
 - Uses the game's own damage type and HUD icons
-- Pause and hover any row or chip to see what it means and the numbers behind it
+- Hover any row or chip to see what it means and the numbers behind it, while playing or paused
 
 ## Run review
 - Opens on the end screen, or press **F8** in the main menu to look back at old runs
@@ -28,7 +28,8 @@ Read only. It doesn't change any game values, so achievements should still work.
   - A card per depth with its DPS, damage type mix, threat and what you picked up there
 - Lanes page puts every source in its own lane on one timeline, so you can trace a spike back to what caused it
 - Controls
-  - Tab switches page, Left and Right change run, Up and Down change graph
+  - Tab switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
+  - Runs are numbered oldest first, so the latest is "Run N / N"
   - Mouse wheel zooms the graph, click a depth to zoom to it, Home resets
   - Escape or F8 closes it
 - Runs are saved as small files on your PC, the last 50 by default. Nothing is uploaded anywhere.
