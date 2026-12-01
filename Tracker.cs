@@ -93,7 +93,7 @@ namespace DamageTracker
         private static void Start()
         {
             // Start is kept in UTC, so a shared run file doesn't carry the player's time zone. Id stays local, for the file name.
-            Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.UtcNow };
+            Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.UtcNow, Stats = new RunStats() };
             Array.Clear(Cat, 0, Cat.Length);
             Array.Clear(CatSum, 0, CatSum.Length);
             Array.Clear(Dot, 0, Dot.Length);
@@ -136,6 +136,9 @@ namespace DamageTracker
             Hooks.NewRun();
             Perf.Note("run start");
             Clock = 0f;
+            hpFrac = 1f;
+            OffAt.Clear();
+            BlastAt.Clear();
             nextSample = 0f;
             nextCalib = 30f;
             depth = -1;
@@ -147,6 +150,7 @@ namespace DamageTracker
             var r = Run;
             Settle();
             SettleEnv();
+            Expire(true);
             Refresh(r);
             Run = null;
             MergeSplits(r);
@@ -176,6 +180,7 @@ namespace DamageTracker
             NextFrame();
             PollThreat();
             Clock += dt;
+            if (OffAt.Count > 0 || BlastAt.Count > 0) Expire();
             if (Clock >= nextSample)
             {
                 nextSample = Clock + Settings.SampleSeconds.Value;
@@ -199,6 +204,7 @@ namespace DamageTracker
             r.Total += d;
             Cat[s, t] += d;
             CatSum[s] += d;
+            if (d > r.Stats.BigHit) { r.Stats.BigHit = d; r.Stats.BigHitBy = HitName(s, t, a.DamageSource); r.Stats.BigHitAt = Clock; }
             if (hitDepth > 0 && hitDepth <= HitStack.Length) HitStack[hitDepth - 1].Player = true;
             else if (EnvPending.Count > 0) CancelEnv(a);
             if (s == 1) Bump(ref Dot[t], Names.Damage[t] + " DoT", Kind.Dot, t, Names.DamageColor[t], d);
@@ -344,7 +350,7 @@ namespace DamageTracker
             string who = Attacker(by);
             if (who != null && who.Length == 0)
             {
-                HitStack[i] = new HitFrame { Player = true, Who = e, Src = src, DmgType = type };
+                HitStack[i] = new HitFrame { Player = true, Who = e, Src = src, DmgType = type, Credit = ws != null && e.Pointer == wt ? ws : blast.Weapon };
                 hitsPlayer++;
                 if (ws != null && dmg > 0 && e.Pointer == wt)
                 {
@@ -399,10 +405,11 @@ namespace DamageTracker
         public static void Killed(Enemy e)
         {
             if (Run == null || e == null) return;
+            CountKill(e);
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
             if (hp <= 0) return;
-            if ((EnvCtx == null || EnvCtx == "Exploders") && IsExploder(e)) { selfExploded++; return; }
+            if ((EnvCtx == null || EnvCtx == "Exploders") && IsExploder(e)) { selfExploded++; WentOff(); return; }
             if (EnvCtx == null)
             {
                 strayKills++;
@@ -610,6 +617,196 @@ namespace DamageTracker
                 for (int k = 0; k < 6; k++) if (s.HitType[k] > 0) sb.Append(", ").Append(Names.Damage[k]).Append(' ').Append(Fmt.Share(s.HitType[k] / s.HitTypeSum));
             }
             Plugin.L.LogInfo(sb.ToString());
+        }
+
+        // ---- the player's side: hits taken, healing, interest, kills the end screen does not list -----------------
+
+        // The name for the run's biggest hit: the weapon whose hit it was, the status ticking, or whose code was running.
+        private static string HitName(int src, int type, EDamageSource raw)
+        {
+            if (src == 1) return Names.Damage[type] + " DoT";
+            if (src >= 4) return HazardName(raw) ?? "Environment";
+            if (hitDepth > 0 && hitDepth <= HitStack.Length && HitStack[hitDepth - 1].Player && HitStack[hitDepth - 1].Credit != null) return HitStack[hitDepth - 1].Credit.Name;
+            return Ctx?.Name ?? EnvCtx ?? blast.Weapon?.Name ?? "";
+        }
+
+        private static void CountKill(Enemy e)
+        {
+            EKillScoreFamily f;
+            try { f = e.KillScoreFamily; } catch (Exception) { return; }
+            if (f == EKillScoreFamily.LOOTBUG) Run.Stats.Lootbugs++;
+            else if (f == EKillScoreFamily.LOOTBUG_GOLDEN) { Run.Stats.Lootbugs++; Run.Stats.Golden++; }
+        }
+
+        // Exploders baited: ones that went off without hurting the player. An exploder going off and an exploder's blast
+        // taking health off the player within BlastWindow of each other pair up, whichever comes first, and that exploder
+        // is not counted. One left unpaired after the window was baited.
+        private const float BlastWindow = 0.75f;
+        private static readonly List<float> OffAt = new(), BlastAt = new();
+
+        private static void WentOff()
+        {
+            Run.Stats.Exploded++;
+            Expire();
+            if (BlastAt.Count > 0) BlastAt.RemoveAt(0); else OffAt.Add(Clock);
+        }
+
+        private static void BlastHit()
+        {
+            Expire();
+            if (OffAt.Count > 0) OffAt.RemoveAt(0); else BlastAt.Add(Clock);
+        }
+
+        // Called every frame of a run, and with all set to settle what is left when it ends.
+        private static void Expire(bool all = false)
+        {
+            while (OffAt.Count > 0 && (all || Clock - OffAt[0] > BlastWindow)) { OffAt.RemoveAt(0); if (Run != null) Run.Stats.Baited++; }
+            while (BlastAt.Count > 0 && (all || Clock - BlastAt[0] > BlastWindow)) BlastAt.RemoveAt(0);
+        }
+
+        // An exploder's blast: the exploder as the attacker, or an explosion with no attacker at all.
+        private static bool IsBlast(Entity by, EDamageSource src)
+        {
+            if (by == null) return src == EDamageSource.EXPLOSION;
+            try { var en = by.TryCast<Enemy>(); return en != null && IsExploder(en); } catch (Exception) { return false; }
+        }
+
+        // A hit on the player, from just before the game handles it. Ok is false when there is nothing to measure.
+        public struct PlayerHit { public bool Ok, Invul, Raw; public long Hp, Dmg; public float Until; public EDamageSource Src; public Entity By; }
+
+        public static PlayerHit PlayerHitStart(Player p, long dmg, EDamageSource src, Entity by, bool ignoreReduction)
+        {
+            var h = new PlayerHit();
+            if (Run == null || p == null) return h;
+            try { h.Hp = p.CurrentHP; h.Until = p.damageImmuneUntil; h.Invul = p.IsInvulnerable; } catch (Exception) { return h; }
+            h.Ok = true;
+            h.Dmg = dmg;
+            h.Src = src;
+            h.By = by;
+            h.Raw = ignoreReduction;
+            return h;
+        }
+
+        // Health lost is damage taken. Whatever the hit would have done past that, with the player still alive, is what
+        // armor took off. A hit that takes no health outside the grace period after the last one was dodged, counted at
+        // its full damage, before armor. Hits during that grace period, or while the game makes the player invulnerable,
+        // count for nothing.
+        public static void PlayerHitEnd(Player p, PlayerHit h, bool result)
+        {
+            var st = Run?.Stats;
+            if (!h.Ok || st == null || h.Dmg <= 0) return;
+            long after;
+            float until;
+            try { after = p.CurrentHP; until = p.damageImmuneUntil; } catch (Exception) { return; }
+            long lost = h.Hp - Math.Max(0L, after);
+            if (lost > 0)
+            {
+                if (immuneClock < 0) PickImmuneClock(until);
+                ReadHp(p);
+                if (hpFrac < st.LowHp) { st.LowHp = hpFrac; st.LowHpAt = Clock; }
+                st.HitsTaken++;
+                st.Taken += lost;
+                string who = HurtBy(h.By, h.Src);
+                st.TakenBy.TryGetValue(who, out var v);
+                st.TakenBy[who] = v + lost;
+                if (lost > st.BigTaken) { st.BigTaken = lost; st.BigTakenBy = who; st.BigTakenAt = Clock; }
+                if (IsBlast(h.By, h.Src)) BlastHit();
+                if (!h.Raw && after > 0 && h.Dmg > lost) st.Armor += h.Dmg - lost;
+                return;
+            }
+            if (h.Invul || immuneClock < 0 || ImmuneNow() < h.Until) return;
+            st.Dodged++;
+            st.DodgedDmg += h.Dmg;
+            if (Settings.DebugLog.Value && st.Dodged <= 5)
+                Plugin.L.LogInfo("Hit on the player counted as dodged at " + Fmt.Time(Clock) + ": " + h.Dmg + " damage from " + HurtBy(h.By, h.Src) + ", grace period " +
+                    (h.Until == until ? "unchanged" : "set to " + until.ToString("0.00")) + ", game returned " + result);
+        }
+
+        // The game keeps the end of the grace period after a hit as a time stamp. Which clock it uses is read off the first
+        // hit that lands: the one that puts the stamp a few seconds ahead. Until then no hit is counted as dodged.
+        private static int immuneClock = -1;
+
+        private static float Clock4(int i)
+        {
+            switch (i)
+            {
+                case 0: return Time.time;
+                case 1: return Time.unscaledTime;
+                case 2: return Time.timeSinceLevelLoad;
+                default: return Time.realtimeSinceStartup;
+            }
+        }
+
+        private static float ImmuneNow() => Clock4(immuneClock);
+
+        private static void PickImmuneClock(float until)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                float d = until - Clock4(i);
+                if (d >= 0f && d < 10f) { immuneClock = i; LogOnce("immuneclock", "Grace period after a hit is " + d.ToString("0.00") + " s on clock " + i); return; }
+            }
+            LogOnce("immuneclock?", "Grace period clock not found (stamp " + until.ToString("0.00") + ", game time " + Time.time.ToString("0.00") + "), so dodges are not counted");
+        }
+
+        // Who a hit on the player came from: the enemy family, as the game's kill counts name it, or the map.
+        private static string HurtBy(Entity by, EDamageSource src)
+        {
+            if (by != null)
+            {
+                try
+                {
+                    var en = by.TryCast<Enemy>();
+                    if (en != null) return Names.Family(en.KillScoreFamily) ?? Title(en.ID.ToString());
+                }
+                catch (Exception) { }
+            }
+            return HazardName(src) ?? "Other";
+        }
+
+        // The player's health as a share of max, as of the last hit or heal, for the timeline samples.
+        private static float hpFrac = 1f;
+
+        private static void ReadHp(Player p)
+        {
+            try { hpFrac = Mathf.Clamp01(p.CurrentHealthFraction); } catch (Exception) { }
+        }
+
+        public static long HpOf(Player p)
+        {
+            try { return p.CurrentHP; } catch (Exception) { return -1; }
+        }
+
+        // Health actually gained. What the heal would have added past full health is kept apart, as overheal.
+        public static void Healed(Player p, long before, long amount, EHealType type)
+        {
+            var st = Run?.Stats;
+            if (st == null || before < 0) return;
+            long gain = HpOf(p) - before;
+            ReadHp(p);
+            if (gain < 0) return;
+            st.Healed += gain;
+            if (type == EHealType.REGEN) st.Regen += gain;
+            if (amount > gain && type != EHealType.MAX_HP) st.Overheal += amount - gain;
+        }
+
+        // Interest the game pays at the drop pod, read off the wallet around the payout.
+        public struct Purse { public bool Ok; public int Gold, Nitra; }
+
+        public static Purse PurseOf(Wallet w)
+        {
+            if (Run == null || w == null) return default;
+            try { return new Purse { Ok = true, Gold = w.GetAmount(ECurrency.GOLD), Nitra = w.GetAmount(ECurrency.NITRA) }; }
+            catch (Exception) { return default; }
+        }
+
+        public static void InterestPaid(Wallet w, Purse before)
+        {
+            var now = PurseOf(w);
+            if (!now.Ok || !before.Ok) return;
+            if (now.Gold > before.Gold) Run.Stats.Gold += now.Gold - before.Gold;
+            if (now.Nitra > before.Nitra) Run.Stats.Nitra += now.Nitra - before.Nitra;
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Interest at the drop pod: " + (now.Gold - before.Gold) + " gold, " + (now.Nitra - before.Nitra) + " nitra");
         }
 
         // ---- non weapon sources (melee, artifacts, class artifacts) ---------------------------
@@ -914,7 +1111,7 @@ namespace DamageTracker
         //      trails or zones. When the frame is over, a weapon the game credited with more stacks than the hooks placed
         //      on it takes the frame's unplaced applications (Settle). That gives the right status type for things the
         //      hooks cannot see, and needs no list of special cases.
-        //   4. Whatever no weapon claims is shown as "Other sources": the environment (ice biome freezes, for one) and code
+        //   4. Whatever no weapon claims is shown as "Other Sources": the environment (ice biome freezes, for one) and code
         //      the mod does not know yet. With the debug log on, where those come from is logged (Trace).
         // Statuses that jump to nearby enemies are counted apart as spread, since the game does not credit them to a weapon.
         public static void StatusApplied(int type, int stacks)
@@ -1128,7 +1325,7 @@ namespace DamageTracker
             }
             sb.Append(" | no source:");
             for (int k = 1; k < Names.StatusEnd; k++) if (Loose[k] >= 1) sb.Append(' ').Append(Names.Status[k]).Append('=').Append(Fmt.Num(Loose[k]));
-            if (LooseFrozen > 0) sb.Append(" Frozen=").Append(Fmt.Num(LooseFrozen));
+            if (LooseFrozen > 0) sb.Append(" Freeze=").Append(Fmt.Num(LooseFrozen));
             sb.Append(" | spread:");
             for (int k = 1; k < Names.StatusEnd; k++) if (r.Spread[k] >= 1) sb.Append(' ').Append(Names.Status[k]).Append('=').Append(Fmt.Num(r.Spread[k]));
             sb.Append(" | matched in frame by type=").Append(pairedByType).Append(" exact=").Append(pairedExact);
@@ -1289,7 +1486,7 @@ namespace DamageTracker
                     s.Total = t;
                     s.Dps = d;
                     s.Stacks = st;
-                    s.StackRate = time > 1f ? st / time : 0;
+                    s.StackRate = time > 1f ? s.Applied / time : 0;
                     weaponSum += t;
                 }
                 else if (s.Kind != Kind.Untracked)
@@ -1302,7 +1499,7 @@ namespace DamageTracker
                         double known = 0;
                         for (int k = 1; k < Names.StatusEnd; k++) known += s.Status[k];
                         s.Stacks = known;
-                        s.StackRate = known / age;
+                        s.StackRate = s.Applied / age;
                     }
                 }
             }
@@ -1310,20 +1507,20 @@ namespace DamageTracker
             if (r == Run) PlaceLooseStatus(r);
 
             // Category 9 is damage the game reports with any other source. Context sources can claim it, so it belongs
-            // in the pool too, or claimed damage would be taken off "Other sources" twice.
+            // in the pool too, or claimed damage would be taken off "Other Sources" twice.
             double rest = CatSum[0] + CatSum[2] + CatSum[3] + CatSum[9] - weaponSum - ctxSum;
-            // Statuses and freezes no source claimed sit on the same "Other sources" row as unclaimed damage.
+            // Statuses and freezes no source claimed sit on the same "Other Sources" row as unclaimed damage.
             double looseSum = 0;
             for (int k = 1; k < Names.StatusEnd; k++) looseSum += Math.Max(0, Loose[k]);
             if (rest > 1 || looseSum >= 1 || LooseFrozen > 0)
             {
-                if (untracked == null) untracked = Add("Other sources", Kind.Untracked, new Color(0.65f, 0.55f, 0.8f));
+                if (untracked == null) untracked = Add("Other Sources", Kind.Untracked, new Color(0.65f, 0.55f, 0.8f));
                 float age = Math.Max(1f, Clock - untracked.First);
                 if (rest > 1) { untracked.Total = rest; untracked.Dps = rest / age; }
                 for (int k = 1; k < Names.StatusEnd; k++) untracked.Status[k] = Math.Max(0, Loose[k]);
                 untracked.Stacks = looseSum;
-                untracked.StackRate = looseSum / age;
                 untracked.Frozen = LooseFrozen;
+                untracked.StackRate = untracked.Applied / age;
             }
         }
 
@@ -1340,7 +1537,7 @@ namespace DamageTracker
             var cum = new double[r.Sources.Count];
             for (int i = 0; i < cum.Length; i++) cum[i] = r.Sources[i].Total;
             if (r.Mission == null && Clock > 1f) ReadRunInfo(r);
-            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = CurThreat, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
+            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = CurThreat, Hp = hpFrac, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
         }
 
         public static int Depth => depth;

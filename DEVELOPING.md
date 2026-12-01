@@ -78,7 +78,12 @@ Status and threat lines:
 - `Environment report` at the end of a run: hits by the player side, player hits with no attacker set, environment hits and outright kills, each environment row's total with its parts, exploders that went off, and enemies killed outright with no known cause. `Enemies damaging enemies: ...` and `Environment source: ...` mark the first of each.
 - `Damage types by weapon` at the end of a run: how much of each weapon's damage was paired with a hit, and the type split of those hits.
 - `... with no known source at ...` and `Environment damage with no known cause at ...` describe a sample of unclaimed statuses, freezes and environment hits: the hit in progress (enemy, damage source and type) and whose code was running. Unity's call stacks come back empty in this game build, so this replaced them in 0.5.5.
-- `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter.
+- `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter. The index starts at 0, so the review shows index 4 as Hazard 5.
+
+Dive Stats lines:
+- `Grace period after a hit is N s on clock K` the first time a hit lands. Dodges aren't counted until this shows up, and `Grace period clock not found` means they won't be that session.
+- `Hit on the player counted as dodged at ...` for the first 5 dodges: the hit, who it came from, whether the grace period stamp moved and what the game's damage call returned. If dodges look wrong, this is where to start.
+- `Interest at the drop pod: N gold, M nitra` every time the interest quirk pays out.
 
 Hook lines:
 - `Hook on X was called for a Y` the first time a hook is reached from another class's code, and `Hook calls ignored as not the hooked class` with the counts at the end of a run.
@@ -92,20 +97,20 @@ Hook lines:
 - Damage over time is tracked per type, not credited directly to the weapon source itself that applied it. However, we do also track application per source, so you can still understand where the status DoT is coming from.
 - Actual effective rate for crits and super crits are counted per weapon.
 - Bars are split by damage type. Each weapon hit is paired with the weapon's own damage call just before it (`GetTotalDamage` on the same enemy), so the bar shows the types its hits actually had. The Carrier Drone's sub drones each carry their own type, so its bar shows all four; a weapon an overclock switches to another type shows both. The run end log says how much of each weapon's damage was paired.
-- Cold is one status. Frozen is not a separate status row: it is counted as enemies actually frozen, with a total and a per second rate in the run summary.
+- Statuses use the game's names: Slow (the game's cold), Stun, Burn, Shock (electrocute in the code) and Corrode. Freeze isn't applied in stacks, so it's counted as enemies actually frozen and shown next to the others in the status panels and the review. It's index 6 of a source's `Status` array (`Frozen` is the same number). Code that matches stacks to the game's own counts stops at `Names.StatusEnd`, which leaves Freeze out; display code goes to `Names.Shown`.
 - How a status finds its source:
   1. Applied inside a weapon's own apply call: that weapon.
   2. Applied inside an artifact or other hooked source that can make that status: that source.
   3. Anything else waits until the end of the frame. The game credits every weapon's statuses through one call (`TrackStatusEffects`), whatever applied them: the weapon itself, its projectiles, drones, trails or zones. A weapon the game credited with more than the hooks placed on it in that frame takes that frame's unplaced statuses, so things the hooks can't see (Fist Bomb's fire trail, Firefly and Carrier drones) still land on the right weapon with the right status.
   4. A second pass every refresh fills any weapon that is still short of the game's own count from the unplaced pool.
-  5. What nothing claims shows as "Other sources", the same row unclaimed damage uses. That's the environment (ice biome freezes, for one) and code the mod doesn't know yet.
-- Electrocute and corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, since the game doesn't credit them to a weapon either.
-- Status bars work like the damage bars: sorted by applications per second or total, as long as the source's rate against the top source (or as its share of everything applied), and split by status, each in its damage type's color. The Status settings have their own sort order, bar basis, minimum percent, rows and columns.
+  5. What nothing claims shows as "Other Sources", the same row unclaimed damage uses. That's the environment (ice biome freezes, for one) and code the mod doesn't know yet.
+- Shock and Corrode that jump to nearby enemies are counted separately as "spread" and credited to nobody, since the game doesn't credit them to a weapon either.
+- Status bars work like the damage bars: sorted by applications per second or total, as long as the source's rate against the top source (or as its share of everything applied), and split by status, each in its damage type's color. The Status settings have their own sort order, bar basis, minimum percent, rows and columns. A source stays on the panel when it applied at least the minimum share of any one status, since Burn counts stacks, Slow counts hits and Freeze counts enemies: the FRZ Shield Belt froze about a fifth of the enemies in one test run and was still 0.05% of everything applied.
 
 - **Bosco:** everything Bosco does goes to one "Bosco" source.
 - **Default Melee:** damage the game reports while the player's own bonk, mine or collision code runs, for every class: pickaxe hits, punches, and the Driver's ram (Demolisher's Rockdozer).
 - **Artifacts:** every artifact is hooked the same way, trigger artifacts (the game's `AbstractArtifactTrigger`) and class artifacts alike. While an artifact's code runs, the damage, statuses and freezes in it, and the ground zones and projectiles it creates, go to that artifact under the name in its own data. An artifact only gets a row once something is credited to it, so ones that only buff or heal don't show up.
-- **Anything unclaimed so far:** goes to "Other sources".
+- **Anything unclaimed so far:** goes to "Other Sources".
 - **The environment:** damage to enemies that isn't the player's. Every hit on an enemy passes through the game's `Enemy.TakeDamage`, which says who dealt it (the player, Bosco, another enemy, or nobody). A hit the game doesn't report as the player's is counted as the health it took off the enemy, on one of these rows:
   - **Exploders:** other enemies caught when an exploder blows up, all three kinds (cryo included). The blast reaches them a moment later from a coroutine, which is hooked along with the explosion itself. The exploder's own death isn't counted: an exploder dying with health left, outside a pod landing or other feature, is it going off (the debug report's `exploders that went off`). Its `Explode()` is too small to hook, so that death usually happens outside the exploder hooks.
   - **Biome Hazards:** explosive plants and spores, falling icicles, desert twisters, hot rocks, red vines and toxic fumes, plus every block-type map object (all subclasses of the game's `MineableBlock`), each named after its own class: Salt Pits falling rocks (dropped by mining a Salt Pits column), TNT detonators, Ommoran crystals, ground spikes, and any a game update adds. Blocks only name hits the game didn't report as the player's, so a mining perk's damage stays with the player. The tooltip and the run file keep each part's share.
@@ -114,14 +119,26 @@ Hook lines:
 
   A hit nobody names is routed in this order: if a weapon worked out its damage just before, or handed it to the game's explosion code, it is that weapon's (the game already counts it in the weapon's total, so it only joins the run total); if melee or an artifact's code is running, it goes to that source; otherwise it lands on the Environment row, as "Explosion" when it came from the game's explosion code. Rarer cases get their own row: Enemies (any other enemy hurting enemies) and Mutators. Whatever stays unnamed is described in the debug log so it can be named. Damage the game reports as the player's but with a map damage source (anything other than projectile, status, explosion or ground zone) goes to Biome Hazards under the game's name for that source, so a source a game update adds still lands there. Statuses and freezes from these sources go to the same rows. Environment damage is part of the run total, so the total can be higher than the game's own by that much; the run file keeps it separately as `env`.
 
+## Dive Stats
+The review's third page. All of it is in the run file under `ps`, and runs from before 0.5.13 don't have it.
+- **Damage taken:** `Player.TakeDamage` is hooked, and a hit counts the health it took off. A hit bigger than the health left only counts what was left. Each one is credited to the attacker's enemy family as the game's kill counts name it, or to the map's damage source.
+- **Mitigated:** what a hit would have done past the health it took, as long as the player lived through it and the game didn't skip damage reduction for it, is counted as armor. A hit that takes no health outside the grace period after the last hit is counted as dodged, at its full damage before armor. Hits during the grace period, or while the game has the player invulnerable, count for nothing. The grace period is a time stamp on the player (`damageImmuneUntil`), and which clock it uses is read off the first hit that lands.
+- **Healed:** `Player.Heal`, as the health actually gained. Regen is the game's `REGEN` heal type. Healing past full health is kept as overheal; max HP raises aren't.
+- **Lowest health and the Health graph:** the player's health share after every hit and heal, kept with each timeline sample.
+- **Biggest hit:** the largest single damage event the game reports as the player's, named after the weapon whose hit it was (the same pairing as the damage type split), the status ticking, or whatever melee or artifact code was running.
+- **Lootbugs:** every `Enemy.Die` of the game's `LOOTBUG` and `LOOTBUG_GOLDEN` kill families.
+- **Exploders baited:** an exploder going off (see Exploders below) with no exploder blast taking health off the player within 0.75 seconds either side. Ones that do hurt the player pair off one for one.
+- **Interest:** the wallet's gold and nitra just before and after `QHandlerCurrencyInterest.OnDropPodEnter`, the only interest payout in the game.
+
 ## How It Works
 The game's interop assembly is just stubs, so its logic can't be read. The mod puts Harmony patches on a small set of methods and reads the game's own counters.
-- Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other sources".
+- Damage comes from the game's per-player damage event, which carries the damage type and source category. Anything no other source claims lands in "Other Sources".
 - Weapon totals and DPS come straight from the game's weapon tracking.
 - Artifact and melee damage uses a context stack: damage reported between the start and end of a trigger or swing goes to that source.
 - The game's build merges functions that compile to the same code, across the whole game, so a hook can be called from other classes' methods. Every hook that gets an object checks that it really is the hooked class (or a subclass) and ignores the call if not. The first ignored call per hook is logged with the class it came from, and the run end log counts them. 0.5.4's nonsense hazard level and missing biome most likely came from the threat counter's `Inject` hook running for another class.
 - Map features, exploders and artifacts are hooked by search rather than one by one: their own methods (by name for map features, all of them for artifacts) and the body of any coroutine they run. The search skips property accessors, the compiler's closure classes, any method whose compiled code is under 64 bytes or calls nothing, and any whose code sits more than 256 KB from the rest of its class's. The game's code is laid out class by class, and a merged function's one copy stays in whichever class's stretch the linker kept it. In 0.5.5 the exploder's `Explode()`, a few instructions shared with other game code, was hooked and the game stayed on a black screen. Every hook, explicit or searched, also goes through a check on its compiled-code address first: a method the build merged into a function that is already hooked is left alone, since the hook that is there runs for it too. Two hooks on one function crashed the game in 0.5.8 (a falling rock's `Inject` and another block's were one function). The debug log lists what each search hooked (`Map feature hooks on ...`, `Artifact hooks: ...`), warns about anything it left out, and lists any hooked method, explicit ones included, whose code is small enough to be shared.
 - Status comes from the game's status handler, crits from its crit roll. Damage by type per weapon comes from its hits: the weapon's damage call names the enemy, and the hit on that enemy right after carries the type. Until a weapon has a paired hit, its growth goes to the type its handler lists. The debug log compares the result against the game's per type totals (`typeCheck`).
+- The HUD also shows in the shop (`ShowInShop`). While paused or in the shop it can be dragged by any part of it, and the new spot is saved to `AnchorX` and `AnchorY` on release. The lock beside the header (`Locked`) turns dragging off. While the mouse is over the HUD then, the game's UI input is paused the same way the review pauses it (`UiBlock` in `Ui.cs`), so a click on the HUD can't buy something in the shop behind it.
 - HUD text is collected while the panel draws and then drawn in screen pixels, with fonts built at the HUD's scale. Drawn under the scale matrix it came out stretched and blurry, and a shadow offset landed between pixels. The shadow or outline is eight copies one ring of whole pixels out.
 - A run continued from the game's mid-run save starts the mod's run from nothing, but the weapons come back with their damage, statuses and active time from before the save. Each weapon handler's carried values are set aside the first time its active time is longer than the run has lasted, which never happens in a fresh run (checked against a 23 minute run), and the review header says "continued from a save". The mod doesn't save its own state, so the part before the save isn't in the run file.
 - Enemies frozen are counted when an enemy goes from not frozen to frozen. The game compiled `DoFreeze` into its callers, so a freeze can start inside `Apply`, `AttemptFreeze` or `DoFreeze`, and those calls nest. The outermost call on an enemy notes whether it was frozen when it began and counts a freeze at its end if it is now. The frozen state's coroutine (`IEFrozen`) starting outside those counts too. There is no time window, so an enemy that thaws and freezes again counts again.
@@ -147,7 +164,7 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `Tracker.cs` | The live run: damage ledger, source attribution, weapon and status tracking |
 | `Hooks.cs` | Every Harmony patch on the game |
 | `Hud.cs` | In-run overlay |
-| `Review.cs` | Post-run review, Briefing and Lanes pages |
+| `Review.cs` | Post-run review: Briefing, Lanes and Dive Stats pages |
 | `Ui.cs` | Drawing helpers shared by both: notched panels, lines, text, tooltips |
 | `Icons.cs` | Game icon lookup and copying, plus the fallback icons drawn in the same style |
 | `Fonts.cs` | Finds the game's fonts once they're loaded |
@@ -161,9 +178,9 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `thunderstore.toml`, `.github/workflows/thunderstore.yml` | Uploads each GitHub release to Thunderstore |
 
 ## Not Done Yet
-- Co-op and damage taken aren't tracked.
+- Co-op isn't tracked.
 - Not seen in play yet: freezes, spreads and artifact ground zones (the run end log's `Not seen yet this session` line), map blocks naming hits (Salt Pits falling rocks), the pod rows from 0.5.11 and Bobby.
-- Planned: a few run totals for fun. Exploders baited (an exploder that went off without hurting the player, through a new hook on the player's damage call) and Gold and Nitra interest (the gear quirk pays it in `QHandlerCurrencyInterest.OnDropPodEnter`; the wallet before and after gives the exact amount).
+- New in 0.5.13 and not checked in play yet: everything on the Dive Stats page, the shop HUD, dragging and the lock.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon we could find, so those are always the mod's.
 
 ## Contributing

@@ -10,6 +10,41 @@ using UnityEngine;
 
 namespace DamageTracker
 {
+    // Pauses the game's own UI input while the mod's UI has the mouse, so a click on the review or the HUD cannot reach a
+    // game button behind it. The review and the HUD ask for it on their own; input comes back once neither wants it. The
+    // event system that was turned off is the one turned back on, even if another has become current in between.
+    internal static class UiBlock
+    {
+        public const int Review = 0, Hud = 1;
+        private static int want;
+        private static UnityEngine.EventSystems.EventSystem blocked;
+
+        public static void Set(int who, bool on)
+        {
+            int was = want;
+            want = on ? want | (1 << who) : want & ~(1 << who);
+            if ((was != 0) == (want != 0)) return;
+            try
+            {
+                if (want != 0)
+                {
+                    var es = UnityEngine.EventSystems.EventSystem.current;
+                    if (es != null && es.enabled) { es.enabled = false; blocked = es; }
+                    Tracker.LogOnce("evsys-off", "Game UI input paused (event system " + (es != null ? "found" : "not found") + ")");
+                }
+                else
+                {
+                    if (blocked != null) blocked.enabled = true;
+                    blocked = null;
+                    var cur = UnityEngine.EventSystems.EventSystem.current;
+                    if (cur != null && !cur.enabled) cur.enabled = true;
+                    Tracker.LogOnce("evsys-on", "Game UI input restored");
+                }
+            }
+            catch (Exception ex) { blocked = null; Plugin.L.LogWarning("Could not change game UI input: " + ex.Message); }
+        }
+    }
+
     internal static class Gfx
     {
         public static readonly Color Amber = new Color(0.96f, 0.64f, 0.12f), AmberTop = new Color(0.97f, 0.70f, 0.24f), AmberLow = new Color(0.85f, 0.53f, 0.06f);

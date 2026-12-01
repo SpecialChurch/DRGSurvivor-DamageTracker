@@ -6,6 +6,10 @@
 // Damage and status work the same way: a chip with the damage type icon on the left, a bar that is as long as the
 // source's DPS (or rate of status applications) against the top source, split by damage type or status, and the
 // numbers on the right.
+//
+// Also shown in the shop between depths. While paused or in the shop the meter can be dragged anywhere, and the lock
+// next to it stops that. The game's own UI input is paused while the mouse is over the meter then, so a click on the
+// meter never reaches a shop button behind it.
 
 using System;
 using System.Collections.Generic;
@@ -47,16 +51,23 @@ namespace DamageTracker
         private static readonly List<SourceRec> Sorted = new(), StatList = new();
         private static readonly TextStyles Styles = new();
         private static int nRows, nStat, nChips;
-        private static string sub = "";
+        private static string sub = "", statSub = "";
+        private static bool dragging, hovered, lockShown;
+        private static Vector2 grab, dragPos, lastPos;   // dragPos: the panel's top left in screen pixels while dragging
+        private static Rect panelRect, lockRect;         // in screen pixels, from the last frame drawn
         private static float nextBuild;
         private static Run tipRun, drawnRun;
 
         public static void OnGUI()
         {
-            if (!Settings.Enabled.Value || Tracker.Run == null || Tracker.State != EGameState.CORE) return;
-            if (Event.current.type != EventType.Repaint) return;
+            var state = Tracker.State;
+            bool shop = state == EGameState.SHOP;
+            if (!Settings.Enabled.Value || Tracker.Run == null || (state != EGameState.CORE && !(shop && Settings.ShowInShop.Value))) { Release(); return; }
             bool paused = Time.timeScale <= 0f;
-            if (Settings.HideWhenPaused.Value && paused) return;
+            if (Settings.HideWhenPaused.Value && paused && !shop) { Release(); return; }
+            bool idle = paused || shop;   // nothing is moving: the meter can be dragged and locked
+            var e = Event.current;
+            if (e.type != EventType.Repaint) { Mouse(e, idle); return; }
             long t = Perf.T(), first = drawnRun != Tracker.Run ? Stopwatch.GetTimestamp() : 0;
             if (Time.unscaledTime >= nextBuild)
             {
@@ -65,13 +76,59 @@ namespace DamageTracker
                 Perf.Add(Sec.Rebuild, t);
                 t = Perf.T();
             }
-            Draw(paused);
+            Draw(idle);
+            UiBlock.Set(UiBlock.Hud, idle && (hovered || dragging));
             Perf.Add(Sec.HudDraw, t);
             if (first != 0)
             {
                 drawnRun = Tracker.Run;
                 if (Settings.DebugLog.Value) Plugin.L.LogInfo("First HUD frame of the run took " + ((Stopwatch.GetTimestamp() - first) * Perf.Ms).ToString("0.0") + " ms");
             }
+        }
+
+        // Drag the meter by any part of it; the lock beside the header turns that off. The new spot is saved on release.
+        private static void Mouse(Event e, bool idle)
+        {
+            if (!idle) { if (dragging) EndDrag(); return; }
+            var m = e.mousePosition;
+            if (e.type == EventType.MouseDown && e.button == 0)
+            {
+                if (lockShown && lockRect.Contains(m)) { Settings.Locked.Value = !Settings.Locked.Value; e.Use(); }
+                else if (!Settings.Locked.Value && panelRect.Contains(m))
+                {
+                    float sc = Settings.Scale.Value;
+                    dragging = true;
+                    dragPos = lastPos * sc;
+                    grab = m - dragPos;
+                    e.Use();
+                }
+            }
+            else if (e.type == EventType.MouseDrag && dragging) { dragPos = m - grab; e.Use(); }
+            else if (e.type == EventType.MouseUp && dragging) { EndDrag(); e.Use(); }
+        }
+
+        private static void EndDrag()
+        {
+            dragging = false;
+            float sc = Settings.Scale.Value;
+            Settings.AnchorX.Value = Mathf.Clamp01(lastPos.x * sc / Mathf.Max(1, Screen.width));
+            Settings.AnchorY.Value = Mathf.Clamp01(lastPos.y * sc / Mathf.Max(1, Screen.height));
+        }
+
+        // The meter is not drawn: let go of the mouse and of the game's input.
+        private static void Release()
+        {
+            if (dragging) EndDrag();
+            hovered = lockShown = false;
+            UiBlock.Set(UiBlock.Hud, false);
+        }
+
+        // After a drawing error: drop the drag without saving it, and give the game its input back.
+        public static void Abort()
+        {
+            dragging = false;
+            hovered = lockShown = false;
+            UiBlock.Set(UiBlock.Hud, false);
         }
 
         // Builds the text styles and draws every piece once off screen while in the menu, so the first frame of a run does
@@ -207,6 +264,11 @@ namespace DamageTracker
 
         // Same rules as the damage bars: sorted by rate or total, small sources left out, bar length against the top
         // source or as a share of everything applied. The bar is split by status, each in its damage type's color.
+        // A source also stays when it applied at least the minimum share of any one status. Statuses are counted in different
+        // units (Burn in stacks, Slow per application, Freeze per enemy frozen), so a source that froze half the enemies
+        // could be well under the minimum of everything applied and vanish next to a Burn weapon.
+        private static readonly double[] StatTot = new double[7];
+
         private static void BuildStatus(Run run)
         {
             nStat = 0;
@@ -214,51 +276,65 @@ namespace DamageTracker
             var list = StatList;
             list.Clear();
             double all = 0;
-            foreach (var s in run.Sources) if (s.Stacks > 0) all += s.Stacks;
+            Array.Clear(StatTot, 0, StatTot.Length);
+            foreach (var s in run.Sources)
+            {
+                if (s.Applied <= 0) continue;
+                all += s.Applied;
+                for (int k = 1; k < Names.Shown; k++) StatTot[k] += s.Status[k];
+            }
             if (all <= 0) return;
             bool byRate = Settings.StatusSortBy.Value != "Total";
             float min = Settings.StatusMinPercent.Value;
             foreach (var s in run.Sources)
             {
-                if (s.Stacks <= 0 || s.Stacks / all * 100 < min) continue;
-                double key = byRate ? s.StackRate : s.Stacks;
+                if (s.Applied <= 0) continue;
+                bool keep = s.Applied / all * 100 >= min;
+                for (int k = 1; k < Names.Shown && !keep; k++) keep = StatTot[k] > 0 && s.Status[k] / StatTot[k] * 100 >= min;
+                if (!keep) continue;
+                double key = byRate ? s.StackRate : s.Applied;
                 int i = list.Count;
                 list.Add(s);
-                while (i > 0 && (byRate ? list[i - 1].StackRate : list[i - 1].Stacks) < key) { list[i] = list[i - 1]; i--; }
+                while (i > 0 && (byRate ? list[i - 1].StackRate : list[i - 1].Applied) < key) { list[i] = list[i - 1]; i--; }
                 list[i] = s;
             }
             nStat = Mathf.Min(list.Count, Mathf.Min(Settings.StatusRows.Value, SRows.Length));
-            double top = nStat > 0 ? (byRate ? list[0].StackRate : list[0].Stacks) : 0;
+            double top = nStat > 0 ? (byRate ? list[0].StackRate : list[0].Applied) : 0;
             bool share = Settings.StatusBarBasis.Value == "Share of total";
+            float clock = Mathf.Max(1f, Tracker.Clock);
+            statSub = Fmt.Num(all) + "  ·  " + Fmt.Num(all / clock) + " aps";
             for (int i = 0; i < nStat; i++)
             {
                 var s = list[i];
                 var mix = SRows[i].Mix ?? new double[6];
                 Array.Clear(mix, 0, 6);
-                for (int k = 1; k < Names.StatusEnd; k++)
+                for (int k = 1; k < Names.Shown; k++)
                 {
                     int ty = Names.StatusType[k];
                     if (ty >= 0) mix[ty] += s.Status[k];
                 }
-                double pct = s.Stacks / all * 100, v = byRate ? s.StackRate : s.Stacks;
+                double pct = s.Applied / all * 100, v = byRate ? s.StackRate : s.Applied;
                 SRows[i] = new StatRow
                 {
-                    Name = s.Name, Stacks = Fmt.Num(s.Stacks), Rate = Fmt.Num(s.StackRate), Pct = Fmt.Pct(pct),
+                    Name = s.Name, Stacks = Fmt.Num(s.Applied), Rate = Fmt.Num(s.StackRate), Pct = Fmt.Pct(pct),
                     Fill = share ? (float)(pct / 100) : top > 0 ? (float)(v / top) : 0,
                     Mix = mix, Type = s.Type, Col = ChipColor(s), Chip = ChipIcon(s), Src = s
                 };
             }
         }
 
-        private static void Draw(bool paused)
+        private static void Draw(bool idle)
         {
             var st = Styles;
             float sc = Settings.Scale.Value;
             float w = Settings.PanelWidth.Value, bh = Settings.BarHeight.Value, gap = Settings.RowGap.Value;
             float hh = Settings.HeaderSize.Value + 10, ch = Settings.NumberSize.Value * 0.8f + 8, kh = Mathf.Max(18f, Settings.NumberSize.Value + 4);
             bool head = Settings.ShowHeader.Value, chips = Settings.ShowSummary.Value && nChips > 0, sHead = Settings.ShowStatusHeader.Value;
-            float x = Mathf.Min(Screen.width * Settings.AnchorX.Value / sc, Screen.width / sc - w);
-            float y = Screen.height * Settings.AnchorY.Value / sc;
+            float x = dragging ? dragPos.x / sc : Screen.width * Settings.AnchorX.Value / sc;
+            float y = dragging ? dragPos.y / sc : Screen.height * Settings.AnchorY.Value / sc;
+            x = Mathf.Clamp(x, 0f, Mathf.Max(0f, Screen.width / sc - w));
+            y = Mathf.Clamp(y, 0f, Mathf.Max(0f, Screen.height / sc - hh));
+            lastPos = new Vector2(x, y);
             float n = Mathf.Round(hh * 0.42f);
             var mouse = Event.current.mousePosition / sc;   // read before the matrix changes, then moved into panel space
 
@@ -266,10 +342,17 @@ namespace DamageTracker
             GUI.matrix = Matrix4x4.Scale(new Vector3(sc, sc, 1f));
             st.Begin();   // text is collected here and drawn in screen pixels at the end, see TextStyles
 
-            float sh = Mathf.Round(hh * 0.8f);
             float h = hh + (chips ? kh + 8 : 4) + (head ? ch : 0) + nRows * (bh + gap) + 4;
-            if (nStat > 0) h += 6 + sh + 4 + (sHead ? ch : 0) + nStat * (bh + gap) + 2;
-            if (paused) h += 20;
+            if (nStat > 0) h += 6 + hh + 4 + (sHead ? ch : 0) + nStat * (bh + gap) + 2;
+            if (idle) h += 20;
+
+            // where the mouse can grab the meter, and the lock beside the header
+            float ls = Mathf.Round(hh * 0.8f);
+            var lockLocal = new Rect(x + w + 6, y + (hh - ls) / 2, ls, ls);
+            panelRect = new Rect((x - 4) * sc, y * sc, (w + 8) * sc, h * sc);
+            lockRect = new Rect(lockLocal.x * sc, lockLocal.y * sc, ls * sc, ls * sc);
+            hovered = idle && (panelRect.Contains(mouse * sc) || (lockShown && lockRect.Contains(mouse * sc)));
+            lockShown = idle && (hovered || dragging);
 
             // the game's HUD fade behind everything under the header, or a flat dark fill until the sprite is found
             var fade = Icons.DecoTex(Deco.Fade);
@@ -343,12 +426,11 @@ namespace DamageTracker
             if (nStat > 0)
             {
                 y += 6;
-                var hr = new Rect(x, y, w, sh);
-                Bracket(x, y, sh);
-                Gfx.NotchFill(hr, n * 0.7f, new Color(Gfx.Amber.r, Gfx.Amber.g, Gfx.Amber.b, 0.12f));
-                Gfx.NotchRim(hr, n * 0.7f, new Color(Gfx.Amber.r, Gfx.Amber.g, Gfx.Amber.b, 0.65f));
-                st.Draw(new Rect(x + n * 0.7f + 4, y, w * 0.5f, sh), "Status", st.Head, st.HeadD);
-                y += sh + 4;
+                Bracket(x, y, hh);
+                Gfx.AmberBar(new Rect(x, y, w, hh), n);
+                st.Plain(new Rect(x + n + 2, y, w * 0.45f, hh), "Status", st.HeadK);
+                st.Plain(new Rect(x + w * 0.35f, y, w * 0.65f - 8, hh), statSub, st.NumK);
+                y += hh + 4;
 
                 float sRate = Settings.ShowStatusRate.Value ? 58 : 0, sTotal = Settings.ShowStatusTotal.Value ? 66 : 0, sPct = Settings.ShowStatusPercent.Value ? 44 : 0;
                 float schip = Settings.ShowStatusIcons.Value ? bh : 0;
@@ -383,11 +465,21 @@ namespace DamageTracker
                 }
             }
 
-            if (paused)
+            bool locked = Settings.Locked.Value;
+            if (idle)
             {
                 float hs = Mathf.Round(Settings.NumberSize.Value * 0.8f);
-                Icons.Draw(new Rect(x + 2, y + 4, hs, hs), Icons.Get(Ico.Info), Txt.Dim, true);
-                st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), "Hover a row or icon for what it means", st.Small, st.SmallD);
+                Icons.Draw(new Rect(x + 2, y + 4, hs, hs), Icons.Get(locked ? Ico.Lock : Ico.Info), Txt.Dim, true);
+                st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), locked ? "Locked in place. Hover anything for details." : "Drag to move it. Hover anything for details.", st.Small, st.SmallD);
+            }
+            if (lockShown)
+            {
+                bool lh = lockRect.Contains(mouse * sc);
+                Gfx.Fill(lockLocal, new Color(0f, 0f, 0f, lh ? 0.7f : 0.5f));
+                Gfx.Rim(lockLocal, locked ? Gfx.Amber : new Color(1f, 1f, 1f, lh ? 0.5f : 0.2f), 1f);
+                float p = Mathf.Round(ls * 0.18f);
+                Icons.Draw(new Rect(lockLocal.x + p, lockLocal.y + p, ls - 2 * p, ls - 2 * p), Icons.Get(Ico.Lock), locked ? Gfx.Amber : new Color(1f, 1f, 1f, lh ? 0.9f : 0.5f), false);
+                if (lh) { tipKind = 3; tipId = 0; tipAnchor = lockLocal; }
             }
 
             GUI.matrix = saved;
@@ -412,21 +504,30 @@ namespace DamageTracker
         {
             var t = new TipData();
             var run = tipRun;
+            if (kind == 3)
+            {
+                bool locked = Settings.Locked.Value;
+                t.Title = locked ? "Locked" : "Unlocked"; t.Icon = Icons.Get(Ico.Lock); t.IconTint = locked ? Gfx.Amber : Txt.Main;
+                t.Sub = locked ? "The meter stays put" : "Drag the meter to move it";
+                t.Note = locked ? "Click to unlock it." : "Click to lock it in place.";
+                return t;
+            }
             if (kind == 0)
             {
                 switch (id)
                 {
                     case 0:
-                        t.Title = "Crit rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = Chips[0].Text + " of weapon hits crit";
-                        if (run != null && run.Rolls > 0) t.Note = "The base chance the game rolled with averages " + Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls) + ", so this shows whether your crits are running hot or cold.";
+                        t.Title = "Crit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = Chips[0].Text + " of weapon hits crit";
+                        if (run != null && run.Rolls > 0) t.Row(Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls), "average crit chance rolled", Icons.Get(Ico.Crit), Txt.Dim);
+                        t.Note = "Above your crit chance means you're getting lucky.";
                         break;
-                    case 1: t.Title = "Super crit rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = "Crits past 100% chance"; t.Note = "Once crit chance passes 100%, a crit can roll again into a super crit for extra damage."; break;
+                    case 1: t.Title = "Super Crit Rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = Chips[1].Text + " of weapon hits super crit"; t.Note = "Crit chance past 100% rolls again for a super crit, dealing even more damage."; break;
                     case 2:
-                        t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "Threat right now, read from the game";
+                        t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "Threat level right now";
                         if (run != null) t.Row(run.MaxThreat.ToString(), "highest this run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
-                        t.Note = "Threat makes enemies tougher as it rises. How it resets depends on the mission type; the review shows it per depth.";
+                        t.Note = "Enemies get tougher as threat rises.";
                         break;
-                    default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "The depth you are on"; t.Note = "The review splits the run by depth, so you can see which one carried it."; break;
+                    default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "Current depth"; t.Note = "The run review breaks the run down by depth."; break;
                 }
                 return t;
             }
@@ -436,23 +537,22 @@ namespace DamageTracker
                 var s = r.Src;
                 t.Title = s.Name; t.Icon = r.Chip; t.IconTint = r.Col; t.Accent = r.Col;
                 t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + KindName(s.Kind);
-                t.Row(Fmt.Num(s.Total), "total, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
-                t.Row(Fmt.Num(s.Dps), "DPS on average", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Num(s.Total), "damage, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Num(s.Dps), "average DPS", Icons.Get(Ico.Dps), Txt.Value);
                 if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "crit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
-                for (int k = 1; k < Names.StatusEnd; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), Names.Status[k] + " applied", Icons.Status(k), Names.StatusColor[k]);
-                if (s.Kind == Kind.Dot) t.Note = "Damage over time: the ticks of a status, grouped by damage type. The status panel shows who applied them.";
+                for (int k = 1; k < Names.Shown; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
+                if (s.Kind == Kind.Dot) t.Note = DotNote(s.Type);
                 else if (s.Kind == Kind.Hazard) EnvTip(t, s);
                 return t;
             }
             var sr = SRows[id];
             var src = sr.Src;
             bool byRate = Settings.StatusSortBy.Value != "Total";
-            t.Title = src.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = "Status applications  ·  " + KindName(src.Kind);
-            t.Row(sr.Rate, "applications per second on average", Icons.Get(Ico.Dps), Txt.Value);
+            t.Title = src.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = "Status applied  ·  " + KindName(src.Kind);
+            t.Row(sr.Rate, "applications per second", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(sr.Stacks, "applied in total, " + sr.Pct + " of all", Icons.Get(Ico.Dps), Txt.Value);
-            for (int k = 1; k < Names.StatusEnd; k++) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), Names.Status[k], Icons.Status(k), Names.StatusColor[k]);
-            if (src.Frozen > 0) t.Row(Fmt.Num(src.Frozen), "enemies frozen", Icons.Get(Ico.Frozen), Names.DamageColor[1]);
-            t.Note = "Bar length follows " + (byRate ? "applications per second" : "total applications") + ". Its colors split it by status, each in its damage type's color.";
+            for (int k = 1; k < Names.Shown; k++) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), k == 6 ? "enemies frozen" : Names.Status[k], Icons.Status(k), Names.StatusColor[k]);
+            t.Note = (byRate ? "Bar length is applications per second." : "Bar length is total applications.") + " Burn, Corrode and Shock count stacks, Slow counts hits, Freeze counts enemies frozen.";
             return t;
         }
 
@@ -470,14 +570,24 @@ namespace DamageTracker
             }
             switch (s.Name)
             {
-                case "Exploders": t.Note = "What exploders did to other enemies when they blew up, as the health it took off them. An exploder going off is not counted as damage to itself."; break;
-                case "Biome Hazards": t.Note = "Map hazards hurting enemies: explosive plants and spores, falling icicles, twisters, hot rocks, red vines. Counted as the health they took off."; break;
-                case "Supply Pod": t.Note = "Enemies hit by a supply pod landing, Brood Harvest's exchange pods included. An enemy it kills outright counts the health it had left."; break;
-                case "Drop Pod": t.Note = "Enemies hit by the drop pod landing. An enemy it kills outright counts the health it had left."; break;
-                case "Bobby": t.Note = "Enemies Bobby hurt or killed in an Escort mission. An enemy it kills outright counts the health it had left."; break;
-                default: t.Note = "Damage to enemies the game did not credit to a weapon, counted as the health it took off them. The debug log says what was going on when it happened."; break;
+                case "Exploders": t.Note = "Damage exploders did to other bugs when they blew up."; break;
+                case "Biome Hazards": t.Note = "Damage the map did to bugs: explosive plants and spores, falling icicles, twisters, hot rocks and red vines."; break;
+                case "Supply Pod": t.Note = "Anything a supply pod lands on (except you). Brood Harvest's exchange pods count too."; break;
+                case "Drop Pod": t.Note = "Anything the drop pod lands on."; break;
+                case "Bobby": t.Note = "Bugs Bobby hurt or flattened on Escort Duty."; break;
+                default: t.Note = "Damage to bugs that no weapon gets credit for. Turn on DebugLog to see where it came from."; break;
             }
-            t.Note += " Part of the run total here, which the game's own end screen leaves out.";
+            t.Note += " Counted in the run total here. The game's end screen leaves it out.";
+        }
+
+        public static string StatusLabel(int k) => k == 6 ? "enemies frozen" : Names.Status[k] + " applied";
+
+        // Status ticks, by damage type: Fire is Burn, Acid is Corrode, Electrical is Shock.
+        public static string DotNote(int type)
+        {
+            string status = type == 2 ? "Burn" : type == 3 ? "Corrode" : type == 5 ? "Shock" : null;
+            return (status != null ? status + " ticks from every source, together." : "Status ticks from every source, together.") +
+                   " The status panel shows who applied it. Status damage can't crit.";
         }
 
         public static string KindName(Kind k)
@@ -487,7 +597,7 @@ namespace DamageTracker
                 case Kind.Weapon: return "Weapon";
                 case Kind.Dot: return "Damage over time";
                 case Kind.Hazard: return "Environment";
-                case Kind.Untracked: return "Not attributed";
+                case Kind.Untracked: return "Source unknown";
                 case Kind.Direct: return "Melee";
                 case Kind.Artifact: return "Artifact";
             }

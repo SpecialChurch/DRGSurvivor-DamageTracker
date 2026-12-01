@@ -12,12 +12,14 @@ Read only. It doesn't change any game values, so achievements should still work.
   - Bars are colored by damage type and split when a source deals more than 1 type, Carrier Drone for example
 - Status panel under it shows who is applying what
   - Applications per second, totals and share for each source, split by status
-  - Freezes are counted as enemies actually frozen, shown in each source's tooltip
+  - Freeze counts enemies actually frozen, so a FRZ Shield Belt or a cryo weapon shows up even next to a big Burn build
 - Environment damage gets its own rows
   - Exploders blowing up other enemies, Biome Hazards (explosive plants, falling rocks, icicles, twisters, red vines, etc.) and pods landing on things (supply pods, Brood Harvest's exchange pods, the drop pod)
 - Chips under the header for crit rate, super crit rate, threat and depth
 - Uses the game's own damage type and HUD icons
 - Hover any row or chip to see what it means and the numbers behind it, while playing or paused
+- Shows in the shop too, so your numbers are right there while you pick upgrades. Can be turned off.
+- Drag it anywhere while paused or in the shop, it stays where you drop it. The lock next to it stops it moving.
 
 ## Run review
 - Opens on the end screen, or press **F8** in the main menu to look back at old runs
@@ -27,8 +29,14 @@ Read only. It doesn't change any game values, so achievements should still work.
   - Graph of damage, DPS, or DPS by damage type across the run, with weapon and artifact pickups marked and threat underneath
   - A card per depth with its DPS, damage type mix, threat and what you picked up there
 - Lanes page puts every source in its own lane on one timeline, so you can trace a spike back to what caused it
+- Dive Stats page
+  - Damage taken, healing (and how much was regen), damage mitigated by armor and dodges, lowest health
+  - Biggest hit you dealt and biggest hit you took, with what did it
+  - Who hurt you the most, by enemy type
+  - Lootbugs killed, exploders baited into going off, gold and nitra interest paid at the drop pod
+  - Health over the whole run on one graph
 - Controls
-  - Tab switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
+  - Tab or 1, 2, 3 switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
   - Runs are numbered oldest first, so the latest is "Run N / N"
   - Mouse wheel zooms the graph, click a depth to zoom to it, Home resets
   - Escape or F8 closes it
@@ -42,16 +50,15 @@ Read only. It doesn't change any game values, so achievements should still work.
 
 ## Settings
 - Change everything in game with **ModMenu** by tobipolar, or in the config file at BepInEx/config/turtle12.drgsurvivor.damagetracker.cfg
-- Position, scale, width, bar height and how many rows show
+- Position, lock, scale, width, bar height and how many rows show, and whether it shows in the shop
 - Which columns show, sort by DPS or total, text sizes and colors, shadow or outline on text
 - Status panel on or off with its own columns, rows and sorting
 - Review key, opening the review automatically, how many runs to keep
 
 ## Known issues
 - Built and tested in single player. Co-op mods aren't tested and only your own damage is tracked.
-- Damage taken isn't tracked yet
 - Environment damage counts toward the run total, so the mod's total can be a bit higher than the game's
-- Text uses Unity's default font for now
+- Runs saved before 0.5.13 have no Dive Stats
 - A big game update can break it until we put out a fix
 
 ## Reporting a bug

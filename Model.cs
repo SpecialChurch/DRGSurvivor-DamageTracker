@@ -19,11 +19,14 @@ namespace DamageTracker
         public double Total, Dps;
         public float First;
         public long Hits, Crits, Supers;
-        public double[] Status = new double[7]; // per status split of this source's applications (cold counted per application)
+        public double[] Status = new double[7]; // per status split of this source's applications (Slow counted per application, Freeze per enemy frozen)
         public double TypedTotal;               // weapon total already added to Dmg, see Tracker.Refresh
         public double[] Dmg = new double[6];    // damage split by damage type, for the colored bars
-        public double Frozen;                   // enemies this source froze
-        public double Stacks, StackRate;        // the game's exact totals for this weapon
+        public double Stacks;                   // the game's exact stack total for a weapon, the counted applications for anything else
+        public double StackRate;                // Applied per second
+        public double Frozen { get => Status[6]; set => Status[6] = value; }   // enemies this source froze
+        // What the status panels show: the stacks above, and enemies frozen on top, since the game counts no stacks for a freeze.
+        public double Applied => Stacks + Frozen;
         public Dictionary<string, double> Parts; // what an environment source is made of (Biome Hazards: plant, icicle...)
         public bool Unlisted;                   // a melee or artifact source not credited with anything yet, see Tracker.Use
 
@@ -45,6 +48,7 @@ namespace DamageTracker
     {
         public float T;
         public int Depth, Threat;
+        public float Hp = -1f;  // the player's health as a share of max, -1 when not known (runs saved before 0.5.13)
         public double[] Cum;   // cumulative damage per source index at this time
         public double[] Stat;  // cumulative status applications per type
     }
@@ -70,10 +74,23 @@ namespace DamageTracker
         public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
         public double[] StatusGlobal = new double[7];
         public double[] Spread = new double[7];   // statuses that jumped to nearby enemies, credited to nobody
-        public double Frozen;                     // enemies frozen
+        public double Frozen { get => StatusGlobal[6]; set => StatusGlobal[6] = value; }   // enemies frozen
+        public RunStats Stats;                      // the player side numbers, from 0.5.13 on; null in older run files
         public List<SourceRec> Sources = new();
         public List<Sample> Samples = new();
         public List<Ev> Events = new();
+    }
+
+    // What happened to the player, and a few things the game does not count on its end screen. HitsTaken and Dodged
+    // count hits, the rest is health or currency. See Tracker.PlayerHit for how each one is measured.
+    internal sealed class RunStats
+    {
+        public double Taken, Healed, Regen, Overheal, Armor, DodgedDmg, BigHit, BigTaken, Gold, Nitra;
+        public long HitsTaken, Dodged, Lootbugs, Golden, Exploded, Baited;   // Baited: exploders that went off without hurting the player
+        public string BigHitBy = "", BigTakenBy = "";
+        public float BigHitAt, BigTakenAt, LowHp = 1f, LowHpAt;
+        public readonly Dictionary<string, double> TakenBy = new();
+        public double Mitigated => Armor + DodgedDmg;
     }
 
     internal static class Names
@@ -90,10 +107,10 @@ namespace DamageTracker
         };
 
         private static Color C(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
-        // Slow is the game's name for the cold status. Frozen (index 6) is not a status row: it is the count of
-        // enemies that actually froze, kept as its own number. Status rows and bars use indices 1 to 5.
-        public static readonly string[] Status = { "None", "Cold", "Stun", "Burn", "Electrocute", "Corrode", "Frozen" };
-        public const int StatusEnd = 6;
+        // The game's own status names. Freeze (index 6) is not applied in stacks: it counts enemies that actually froze.
+        // StatusEnd stops before it, for the code that matches stacks to the game's counts. Shown includes it, for display.
+        public static readonly string[] Status = { "None", "Slow", "Stun", "Burn", "Shock", "Corrode", "Freeze" };
+        public const int StatusEnd = 6, Shown = 7;
         // Each status uses the gradient of the damage type it belongs to (-1 = unknown, flat gray).
         public static readonly int[] StatusType = { -1, 1, 0, 2, 5, 3, 1 };
         public static readonly Color[] StatusColor =
@@ -104,6 +121,62 @@ namespace DamageTracker
         {
             "", "", "", "", "Red Vine", "Toxic Fumes", "Hot Rock", "Mutator", "Falling Icicle", ""
         };
+
+        // The game's names for its mission types, from its own text. A type added later shows its code name, split into words.
+        public static string Mission(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return raw;
+            string tail = "";
+            int p = raw.IndexOf(" (endless)", StringComparison.Ordinal);
+            if (p > 0) { tail = " (Endless)"; raw = raw.Substring(0, p); }
+            switch (raw)
+            {
+                case "Elimination": return "Elimination" + tail;
+                case "Escort": return "Escort Duty" + tail;
+                case "EggHunt": return "Egg Hunt" + tail;
+                case "Pursuit": return "Brood Harvest" + tail;
+            }
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (i > 0 && char.IsUpper(raw[i]) && char.IsLower(raw[i - 1])) sb.Append(' ');
+                sb.Append(raw[i]);
+            }
+            return sb.Append(tail).ToString();
+        }
+
+        // The game keeps the hazard level as an index from 0; its menus show Hazard 1 to 6.
+        public static string HazardLevel(int index) => index >= 0 ? "Hazard " + (index + 1) : null;
+
+        // Enemy families as the game's kill counts name them.
+        public static string Family(EKillScoreFamily f)
+        {
+            switch (f)
+            {
+                case EKillScoreFamily.MINI_ELITE: return "Mini Elites";
+                case EKillScoreFamily.ELITE: return "Elites";
+                case EKillScoreFamily.BOSS_DREAD: return "Dreadnoughts";
+                case EKillScoreFamily.BOSS_TWIN: return "Dreadnought Twins";
+                case EKillScoreFamily.GRUNT: return "Grunts";
+                case EKillScoreFamily.ACID_SPITTER: return "Acid Spitters";
+                case EKillScoreFamily.SLASHER: return "Slashers";
+                case EKillScoreFamily.MACTERA_PATROL: return "Macteras";
+                case EKillScoreFamily.LOOTBUG: return "Lootbugs";
+                case EKillScoreFamily.LOOTBUG_GOLDEN: return "Golden Lootbugs";
+                case EKillScoreFamily.HUUL_HOARDER: return "Huuli Hoarders";
+                case EKillScoreFamily.STABBERVINE: return "Stabber Vines";
+                case EKillScoreFamily.SPITBALL_INFECTOR: return "Spitball Infectors";
+                case EKillScoreFamily.QRONAR_YOUNGLING: return "Q'ronar Younglings";
+                case EKillScoreFamily.EXPLODER: return "Exploders";
+                case EKillScoreFamily.PRAETORIAN: return "Praetorians";
+                case EKillScoreFamily.PRAETORIAN_BIG: return "Big Praetorians";
+                case EKillScoreFamily.EXPLODER_FAST: return "Mini Exploders";
+                case EKillScoreFamily.GLYPHID_SPAWN: return "Glyphid Spawn";
+                case EKillScoreFamily.EXPLODER_CRYO: return "Cryo Exploders";
+                case EKillScoreFamily.BROODLING: return "Broodlings";
+                default: return null;
+            }
+        }
 
         public static int Dmg(EDamageType t)
         {

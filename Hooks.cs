@@ -429,6 +429,43 @@ namespace DamageTracker
             }
         }
 
+        // ---- the player ---------------------------------------------------------------------------
+        // Hits on the player and healing, measured as health lost and gained, and the interest some gear pays at the drop
+        // pod, read off the wallet around the payout. See Tracker.PlayerHitEnd for how a hit is split up.
+
+        [HarmonyPatch(typeof(Player), "TakeDamage")]
+        private static class PlayerHurt
+        {
+            private static void Prefix(Player __instance, long __0, EDamageSource __4, Entity __5, bool __6, out Tracker.PlayerHit __state) =>
+                __state = Real.Is<Player>(__instance) ? Tracker.PlayerHitStart(__instance, __0, __4, __5, __6) : default;
+
+            private static void Postfix(Player __instance, bool __result, Tracker.PlayerHit __state) { if (__state.Ok) Tracker.PlayerHitEnd(__instance, __state, __result); }
+        }
+
+        [HarmonyPatch(typeof(Player), "Heal")]
+        private static class PlayerHeal
+        {
+            private static void Prefix(Player __instance, out long __state) => __state = Real.Is<Player>(__instance) ? Tracker.HpOf(__instance) : -1;
+            private static void Postfix(Player __instance, long __0, EHealType __1, long __state) { if (__state >= 0) Tracker.Healed(__instance, __state, __0, __1); }
+        }
+
+        [HarmonyPatch(typeof(QHandlerCurrencyInterest), "OnDropPodEnter")]
+        private static class Interest
+        {
+            private static void Prefix(QHandlerCurrencyInterest __instance, out Tracker.Purse __state)
+            {
+                __state = default;
+                if (!Real.Is<QHandlerCurrencyInterest>(__instance)) return;
+                try { __state = Tracker.PurseOf(__instance.wallet); } catch (Exception) { }
+            }
+
+            private static void Finalizer(QHandlerCurrencyInterest __instance, Tracker.Purse __state)
+            {
+                if (!__state.Ok) return;
+                try { Tracker.InterestPaid(__instance.wallet, __state); } catch (Exception) { }
+            }
+        }
+
         // Map features that hurt enemies. While their code runs, damage, outright kills, statuses and freezes that are not the
         // player's go to the feature's name, a part of the Biome Hazards row (Exploders have a row of their own, see
         // Tracker.EnvGroup). The names match the game's own damage source names where there is one (Falling Icicle, Hot

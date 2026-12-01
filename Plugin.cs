@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.5.12";
+        public const string Version = "0.5.13";
 
         internal static BepInEx.Logging.ManualLogSource L;
 
@@ -71,7 +71,7 @@ namespace DamageTracker
             if (now >= hudOff)
             {
                 try { Hud.OnGUI(); }
-                catch (Exception e) { Guard.Fail("HUD", e); Recover(e); hudOff = now + 2f; }
+                catch (Exception e) { Guard.Fail("HUD", e); Recover(e); Hud.Abort(); hudOff = now + 2f; }
             }
             if (now >= reviewOff)
             {
