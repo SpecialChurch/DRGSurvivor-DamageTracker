@@ -34,9 +34,10 @@ Read only. It doesn't change any game values, so achievements should still work.
 - Runs are saved as small files on your PC, the last 50 by default. Nothing is uploaded anywhere.
 
 ## Install
-- Install with r2modman or any other Thunderstore mod manager and launch the game from it
-  - BepInExPack IL2CPP gets installed with it
+- In r2modman, Gale or Thunderstore Mod Manager, search for DamageTracker, install it and launch the game from the mod manager
+  - BepInExPack IL2CPP is installed with it
 - Manual install: install BepInExPack IL2CPP, run the game once, then put DamageTracker.dll in BepInEx/plugins
+- Updates keep your settings and saved runs
 
 ## Settings
 - Change everything in game with **ModMenu** by tobipolar, or in the config file at BepInEx/config/turtle12.drgsurvivor.damagetracker.cfg

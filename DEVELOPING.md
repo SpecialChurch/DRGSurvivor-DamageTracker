@@ -6,9 +6,9 @@ Authors: Turtle-12 & SlyVitality
 1. Open r2modman and select Deep Rock Galactic Survivor.
 2. Make sure BepInEx is installed in the profile. The "BepInEx pack" mod does this.
 3. Run the game once with the profile so BepInEx generates its interop files. You can quit right after the main menu.
-4. Go to Settings, then Profile, then "Import local mod", and pick the DamageTracker zip.
-5. If you had an older DamageTracker, remove it first (Mods, then Uninstall) so no old files are left behind.
-6. Start the game from r2modman.
+4. Remove any DamageTracker already in the profile first (Mods, then Uninstall), the Thunderstore one included, so BepInEx doesn't find 2 copies. Settings and saved runs stay.
+5. Go to Settings, then Profile, then "Import local mod", and pick the DamageTracker zip. A local import shows as "by Unknown", since the package format has no author field (Thunderstore installs show the team).
+6. Start the game from r2modman. The log's first DamageTracker line says which version loaded.
 
 ## Build from Source
 You need the .NET SDK (6 or newer) and an r2modman profile named `Default` with BepInEx installed and the game launched once. The build reads the interop DLLs BepInEx generates in that profile. They're the game's files, so they aren't in this repo.
@@ -21,7 +21,22 @@ cd <folder>
 
 That builds the mod and drops `Turtle-12-DamageTracker-<version>.zip` in the project folder, ready to import as above. If it fails, `build-log.txt` has the output.
 
-When the version in `manifest.json` is new, it also publishes that zip as a GitHub release. That needs `gh`, and the code committed and pushed first. `.\package.ps1 -NoRelease` skips it.
+When the version in `manifest.json` has no GitHub release yet, `package.bat` also publishes the zip as one, and that goes straight to Thunderstore (see Releasing). That needs `gh` and the code pushed first. `.\package.ps1 -NoRelease` only builds.
+
+For quick testing, `dotnet build` skips the zip and copies the DLL into the profile: into the folder of the copy already installed (Unknown-DamageTracker for an import, SpecialChurch-DamageTracker from Thunderstore), or `plugins\DamageTracker` if there is none. The game loads the new DLL, but r2modman's mod list keeps showing the version and description it installed. To update those, uninstall it in r2modman and import the zip.
+
+Different profile or location:
+```powershell
+dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
+```
+
+## Releasing
+1. Bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ).
+2. Commit and push to master.
+3. Run `.\package.bat`. It builds the zip and publishes it as a GitHub release, which the workflow below uploads to Thunderstore.
+4. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
+
+README.md, icon.png and manifest.json ship inside the zip, so a change to any of them shows on Thunderstore with the next release.
 
 ## Publishing to Thunderstore
 Each published GitHub release is uploaded to Thunderstore by `.github/workflows/thunderstore.yml`, so r2modman users get it as a normal update. The job uploads the release's zip as it is: it builds nothing, since the build needs the game's interop DLLs. Prereleases are skipped. Settings live in `thunderstore.toml` (community `deep-rock-galactic-survivor`, category `mods`). The BepInEx dependency in `manifest.json` makes r2modman install BepInExPack IL2CPP along with the mod.
@@ -31,16 +46,9 @@ One-time setup:
 2. Under Settings > Teams > (team) > Service Accounts, add a service account and copy its token. It's shown only once.
 3. In this repo's Settings > Secrets and variables > Actions, add the secret `TCLI_AUTH_TOKEN` (the token) and `THUNDERSTORE_TEAM` (the team name, exactly as written on Thunderstore) as a variable or a secret. The first upload (v0.5.11) failed because the workflow only read a variable and the team was saved as a secret; it reads either now.
 
-This is done: the team is SpecialChurch, so the mod is SpecialChurch-DamageTracker on Thunderstore. The team name shows as the author in mod managers, so the credit to Turtle-12 and SlyVitality lives in the description and README. Use those names anywhere the authors are mentioned. `websiteUrl` stays empty while the repo is private.
+The team is SpecialChurch, so the mod is SpecialChurch-DamageTracker, first published as 0.5.11. The team name shows as the author in mod managers, so the credit to Turtle-12 and SlyVitality lives in the description and README; use those names anywhere the authors are mentioned.
 
-To upload a release that already exists, go to Actions > Publish to Thunderstore > Run workflow and enter its tag. Don't do this for any release before v0.5.11: their DLLs carry the builder's Windows user folder (fixed by `PathMap` in the csproj) and their README is the old developer one, so the first Thunderstore upload should be a new release. Thunderstore refuses a version number it already has, so every release needs a new version.
-
-For quick testing, `dotnet build` skips the zip and copies the DLL into the profile: into the folder of the copy already installed (Unknown-DamageTracker for an import, SpecialChurch-DamageTracker from Thunderstore), or `plugins\DamageTracker` if there is none. The game loads the new DLL, but r2modman's mod list keeps showing the version and description it installed. To update those, uninstall it in r2modman and import the zip.
-
-Different profile or location:
-```powershell
-dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
-```
+To upload a release that already exists (a failed upload, say), go to Actions > Publish to Thunderstore > Run workflow and enter its tag. Thunderstore refuses a version number it already has, so every release needs a new version. Releases before v0.5.11 should never be uploaded: their DLLs carry the builder's Windows user folder, which `PathMap` in the csproj now keeps out.
 
 ## Logs
 ```
@@ -137,18 +145,19 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `History.cs` | Saving, loading and pruning run files |
 | `Perf.cs` | Timing and error counting for the debug log |
 | `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
-| `package.ps1`, `package.bat` | Build and zip for r2modman |
+| `package.ps1`, `package.bat` | Build, zip, and publish a GitHub release when the version is new |
 | `manifest.json`, `icon.png`, `README.md` | Thunderstore package: info, icon and the mod's page |
 | `DEVELOPING.md` | This file |
 | `thunderstore.toml`, `.github/workflows/thunderstore.yml` | Uploads each GitHub release to Thunderstore |
 
 ## Not Done Yet
 - Co-op and damage taken aren't tracked.
-- Map block hooks and the routing of unnamed hits are new in 0.5.8 and not checked in play yet. The universal artifact hook and the hook class check were confirmed in a short 0.5.7 run; freezes, spreads and ground zones still need a run that uses them.
-- Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon I could find, so those are always the mod's.
+- Not seen in play yet: freezes, spreads and artifact ground zones (the run end log's `Not seen yet this session` line), map blocks naming hits (Salt Pits falling rocks), the pod rows from 0.5.11 and Bobby.
+- Planned: a few run totals for fun. Exploders baited (an exploder that went off without hurting the player, through a new hook on the player's damage call) and Gold and Nitra interest (the gear quirk pays it in `QHandlerCurrencyInterest.OnDropPodEnter`; the wallet before and after gives the exact amount).
+- Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon we could find, so those are always the mod's.
 
 ## Contributing
-Branch and open a PR. Make sure `.\package.bat` builds clean first, and bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ). Nothing that allocates or logs per frame.
+Branch and open a PR. Make sure `.\package.ps1 -NoRelease` builds clean first (it builds without publishing), and leave the version bump to the release. Nothing that allocates or logs per frame.
 
 ## License
 No license picked yet.
