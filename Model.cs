@@ -70,6 +70,7 @@ namespace DamageTracker
         public string Mission, Biome;   // the game's mission type (Elimination, Escort, EggHunt, Pursuit) and biome name
         public int Hazard = -1;         // the game's hazard level index
         public bool Resumed;            // continued from the game's mid-run save; weapons' damage from before it is left out
+        public int Result = -1;         // how the run ended, the game's own end condition (Names.Result), -1 when not known
         public long Rolls, Crits, Supers;
         public double ChanceSum;  // sum of the crit chance the game rolled with, for the average
         public double[] StatusGlobal = new double[7];
@@ -85,12 +86,21 @@ namespace DamageTracker
     // count hits, the rest is health or currency. See Tracker.PlayerHit for how each one is measured.
     internal sealed class RunStats
     {
-        public double Taken, Healed, Regen, Overheal, Armor, DodgedDmg, BigHit, BigTaken, Gold, Nitra;
+        public double Taken, Healed, Regen, Overheal, Armor, DodgedDmg, BigHit, BigTaken, Gold, Nitra, Overkill;
         public long HitsTaken, Dodged, Lootbugs, Golden, Exploded, Baited;   // Baited: exploders that went off without hurting the player
         public string BigHitBy = "", BigTakenBy = "";
         public float BigHitAt, BigTakenAt, LowHp = 1f, LowHpAt;
         public readonly Dictionary<string, double> TakenBy = new();
+        public readonly List<BossFight> Bosses = new();
         public double Mitigated => Armor + DodgedDmg;
+    }
+
+    // One stage boss: the depth it came in, when it spawned and when it died (-1 if it never did).
+    internal sealed class BossFight
+    {
+        public int Depth;
+        public float Start, End = -1f;
+        public float Length(float runEnd) => (End >= 0 ? End : runEnd) - Start;
     }
 
     internal static class Names
@@ -115,8 +125,10 @@ namespace DamageTracker
         public static readonly int[] StatusType = { -1, 1, 0, 2, 5, 3, 1 };
         public static readonly Color[] StatusColor =
         {
-            Color.gray, DamageColor[1], DamageColor[0], DamageColor[2], DamageColor[5], DamageColor[3], DamageColor[1]
+            Color.gray, DamageColor[1], DamageColor[0], DamageColor[2], DamageColor[5], DamageColor[3], C(0xD4F6FF)
         };
+        // The order statuses are listed and drawn in. Freeze comes right after Slow, since Slow is what builds up to it.
+        public static readonly int[] Order = { 3, 5, 4, 1, 6, 2 };
         public static readonly string[] Hazard =
         {
             "", "", "", "", "Red Vine", "Toxic Fumes", "Hot Rock", "Mutator", "Falling Icicle", ""
@@ -143,6 +155,31 @@ namespace DamageTracker
                 sb.Append(raw[i]);
             }
             return sb.Append(tail).ToString();
+        }
+
+        // How a run ended, from the game's own end condition: WIN, DIE, MISSED_DROPPOD, ABORT.
+        public static string Result(int code)
+        {
+            switch (code)
+            {
+                case 0: return "Mission Complete";
+                case 1: return "Mission Failed";
+                case 2: return "Missed the Drop Pod";
+                case 3: return "Abandoned";
+                default: return null;
+            }
+        }
+
+        public static int Result(ECoreRunEndCondition c)
+        {
+            switch (c)
+            {
+                case ECoreRunEndCondition.WIN: return 0;
+                case ECoreRunEndCondition.DIE: return 1;
+                case ECoreRunEndCondition.MISSED_DROPPOD: return 2;
+                case ECoreRunEndCondition.ABORT: return 3;
+                default: Unknown("run end condition", (int)c, "not shown"); return -1;
+            }
         }
 
         // The game keeps the hazard level as an index from 0; its menus show Hazard 1 to 6.

@@ -421,10 +421,10 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Enemy), "Die")]
         private static class EnemyDie
         {
-            private static void Prefix(Enemy __instance)
+            private static void Prefix(Enemy __instance, long __1)
             {
                 long t = Perf.T();
-                if (Real.Is<Enemy>(__instance)) Tracker.Killed(__instance);
+                if (Real.Is<Enemy>(__instance)) Tracker.Killed(__instance, __1);
                 Perf.Add(Sec.Hit, t);
             }
         }
@@ -440,7 +440,14 @@ namespace DamageTracker
                 __state = Real.Is<Player>(__instance) ? Tracker.PlayerHitStart(__instance, __0, __4, __5, __6) : default;
 
             private static void Postfix(Player __instance, bool __result, Tracker.PlayerHit __state) { if (__state.Ok) Tracker.PlayerHitEnd(__instance, __state, __result); }
+            private static void Finalizer(Tracker.PlayerHit __state) => Tracker.PlayerHitDone(__state);
         }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerPlayerDodge")]
+        private static class PlayerDodge { private static void Postfix() => Tracker.Dodged(); }
+
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerCoreRunEnd")]
+        private static class RunEnd { private static void Postfix(ECoreRunEndCondition __0) => Tracker.RunEnded(__0); }
 
         [HarmonyPatch(typeof(Player), "Heal")]
         private static class PlayerHeal
@@ -731,7 +738,7 @@ namespace DamageTracker
             {
                 string name = Real.Is(__instance, nameof(PodLanding)) ? Missions.Of(__instance) : null;
                 __state = name != null ? Tracker.EnterEnv(name) : Tracker.EnvCtx;
-                if (name != null) Tracker.Event("pod", name + " landed");
+                if (name != null) Tracker.Event("pod", name + " Landed");
             }
 
             private static void Finalizer(string __state) => Tracker.LeaveEnv(__state);
@@ -787,13 +794,13 @@ namespace DamageTracker
         // ---- milestones on the review timeline ------------------------------------------------
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerSecondaryObjectiveCompleted")]
-        private static class SecondaryDone { private static void Postfix() => Tracker.Event("secondary", "Secondary objective complete"); }
+        private static class SecondaryDone { private static void Postfix() => Tracker.Event("secondary", "Secondary Objective Completed"); }
 
         [HarmonyPatch]
         private static class ObjectiveDone
         {
             private static IEnumerable<MethodBase> TargetMethods() => Methods(typeof(LevelObjectiveTracker), "OnObjectiveCompleted");
-            private static void Postfix(object __instance) { if (Real.Is<LevelObjectiveTracker>(__instance)) Tracker.Event("objective", "Objective complete"); }
+            private static void Postfix(object __instance) { if (Real.Is<LevelObjectiveTracker>(__instance)) Tracker.Event("objective", "Main Objective Completed"); }
         }
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
@@ -801,7 +808,7 @@ namespace DamageTracker
         {
             private static void Postfix(Il2CppObjectBase __0)
             {
-                Tracker.Event("boss", "Boss spawned");
+                Tracker.Event("boss", "Boss Spawned");
                 try { Tracker.BossSpawnedBy(__0); } catch (Exception) { }
             }
         }
@@ -813,7 +820,7 @@ namespace DamageTracker
         // up to 0.5.10, never fired in any saved run.
 
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerPlayerEnteredDropPod")]
-        private static class PodEntered { private static void Postfix() => Tracker.Event("pod", "Entered the drop pod"); }
+        private static class PodEntered { private static void Postfix() => Tracker.Event("pod", "Ended the Depth by entering the Drop Pod"); }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnThreatLevel")]
         private static class ThreatLevel
@@ -1086,7 +1093,7 @@ namespace DamageTracker
             private static void Postfix(WeaponHandler __instance)
             {
                 if (!Real.Is<WeaponHandler>(__instance)) return;
-                try { Tracker.Event("level", __instance.Data.Title + " level " + __instance.WeaponLevel); } catch (Exception) { }
+                try { Tracker.Event("level", __instance.Data.Title + " Level: " + __instance.WeaponLevel); } catch (Exception) { }
             }
         }
 
@@ -1096,7 +1103,7 @@ namespace DamageTracker
             private static void Postfix(WeaponHandler __instance, AOverclockData __0)
             {
                 if (!Real.Is<WeaponHandler>(__instance)) return;
-                try { Tracker.Event("overclock", __instance.Data.Title + " overclock: " + __0.name.Replace('_', ' ')); } catch (Exception) { }
+                try { Tracker.Event("overclock", __instance.Data.Title + " Overclock: " + __0.name.Replace('_', ' ')); } catch (Exception) { }
             }
         }
 

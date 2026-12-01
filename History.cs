@@ -65,6 +65,7 @@ namespace DamageTracker
             if (r.Hazard >= 0) sb.Append(",\"hz\":").Append(r.Hazard);
             if (r.EnvTotal > 0) sb.Append(",\"env\":").Append(r.EnvTotal.ToString("0", Inv));
             if (r.Resumed) sb.Append(",\"rs\":1");
+            if (r.Result >= 0) sb.Append(",\"res\":").Append(r.Result);
             sb.Append(",\"threat\":").Append(r.MaxThreat).Append(",\"rolls\":").Append(r.Rolls).Append(",\"crits\":").Append(r.Crits).Append(",\"supers\":").Append(r.Supers).Append(",\"chs\":").Append(r.ChanceSum.ToString("0.###", Inv));
             sb.Append(",\"stat\":"); Arr(sb, r.StatusGlobal);
             sb.Append(",\"sp\":"); Arr(sb, r.Spread);
@@ -122,6 +123,7 @@ namespace DamageTracker
               .Append(",\"bt\":").Append(p.BigTaken.ToString("0", Inv)).Append(",\"btb\":\"").Append(Esc(p.BigTakenBy)).Append("\",\"bta\":").Append(p.BigTakenAt.ToString("0.0", Inv))
               .Append(",\"lb\":").Append(p.Lootbugs).Append(",\"gl\":").Append(p.Golden).Append(",\"ex\":").Append(p.Baited).Append(",\"exo\":").Append(p.Exploded)
               .Append(",\"lo\":").Append(p.LowHp.ToString("0.###", Inv)).Append(",\"loa\":").Append(p.LowHpAt.ToString("0.0", Inv))
+              .Append(",\"ok\":").Append(p.Overkill.ToString("0", Inv))
               .Append(",\"au\":").Append(p.Gold.ToString("0", Inv)).Append(",\"ni\":").Append(p.Nitra.ToString("0", Inv)).Append(",\"by\":{");
             bool first = true;
             foreach (var kv in p.TakenBy)
@@ -130,7 +132,14 @@ namespace DamageTracker
                 first = false;
                 sb.Append('"').Append(Esc(kv.Key)).Append("\":").Append(kv.Value.ToString("0", Inv));
             }
-            sb.Append("}}");
+            sb.Append("},\"bf\":[");
+            for (int i = 0; i < p.Bosses.Count; i++)
+            {
+                var b = p.Bosses[i];
+                if (i > 0) sb.Append(',');
+                sb.Append('[').Append(b.Depth).Append(',').Append(b.Start.ToString("0.0", Inv)).Append(',').Append(b.End.ToString("0.0", Inv)).Append(']');
+            }
+            sb.Append("]}");
         }
 
         private static RunStats ReadStats(JsonElement e)
@@ -142,10 +151,13 @@ namespace DamageTracker
             {
                 Taken = D("tk"), HitsTaken = L("hn"), Healed = D("hl"), Regen = D("rg"), Overheal = D("oh"), Armor = D("ar"), Dodged = L("dg"), DodgedDmg = D("dd"),
                 BigHit = D("bh"), BigHitBy = S("bhb"), BigHitAt = (float)D("bha"), BigTaken = D("bt"), BigTakenBy = S("btb"), BigTakenAt = (float)D("bta"),
-                Lootbugs = L("lb"), Golden = L("gl"), Baited = L("ex"), Exploded = L("exo"), Gold = D("au"), Nitra = D("ni"),
+                Lootbugs = L("lb"), Golden = L("gl"), Baited = L("ex"), Exploded = L("exo"), Gold = D("au"), Nitra = D("ni"), Overkill = D("ok"),
                 LowHp = e.TryGetProperty("lo", out var lo) ? (float)lo.GetDouble() : 1f, LowHpAt = (float)D("loa")
             };
             if (e.TryGetProperty("by", out var by)) foreach (var kv in by.EnumerateObject()) p.TakenBy[kv.Name] = kv.Value.GetDouble();
+            if (e.TryGetProperty("bf", out var bf))
+                foreach (var b in bf.EnumerateArray())
+                    p.Bosses.Add(new BossFight { Depth = b[0].GetInt32(), Start = (float)b[1].GetDouble(), End = (float)b[2].GetDouble() });
             return p;
         }
 
@@ -183,6 +195,7 @@ namespace DamageTracker
             if (e.TryGetProperty("hz", out var hz)) r.Hazard = hz.GetInt32();
             if (e.TryGetProperty("env", out var env)) r.EnvTotal = env.GetDouble();
             r.Resumed = e.TryGetProperty("rs", out var rs) && rs.GetInt32() == 1;
+            if (e.TryGetProperty("res", out var res)) r.Result = res.GetInt32();
             Fill(e.GetProperty("stat"), r.StatusGlobal);
             if (e.TryGetProperty("sp", out var sp)) Fill(sp, r.Spread);
             // Runs saved before frozen was counted on its own kept it as the seventh status.

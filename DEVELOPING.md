@@ -16,12 +16,10 @@ You need the .NET SDK (6 or newer) and an r2modman profile named `Default` with 
 ```powershell
 git clone <this repo>
 cd <folder>
-.\package.bat
+dotnet build -c Release
 ```
 
-That builds the mod and drops `SpecialChurch-DamageTracker-<version>.zip` in the project folder, ready to import as above. If it fails, `build-log.txt` has the output.
-
-When the version in `manifest.json` has no GitHub release yet, `package.bat` also publishes the zip as one, and that goes straight to Thunderstore (see Releasing). That needs `gh` and the code pushed first. `.\package.ps1 -NoRelease` only builds.
+The DLL lands in `bin\Release\net6.0\DamageTracker.dll`. A package for r2modman's "Import local mod" is one zip with these five files at its root: `DamageTracker.dll`, `manifest.json`, `icon.png`, `README.md` and `LICENSE`.
 
 For quick testing, `dotnet build` skips the zip and copies the DLL into the profile: into the folder of the copy already installed (Unknown-DamageTracker for an import, SpecialChurch-DamageTracker from Thunderstore), or `plugins\DamageTracker` if there is none. The game loads the new DLL, but r2modman's mod list keeps showing the version and description it installed. To update those, uninstall it in r2modman and import the zip.
 
@@ -31,9 +29,9 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 ```
 
 ## Releasing
-1. Bump the version in `Plugin.cs` and `manifest.json` together (`package.ps1` refuses to build if they differ).
+1. Bump the version in `Plugin.cs` and `manifest.json` together.
 2. Commit and push to master.
-3. Run `.\package.bat`. It builds the zip and publishes it as a GitHub release, which the workflow below uploads to Thunderstore. The release notes are the commit subjects since the last release's tag.
+3. Build the zip (above) and publish it as a GitHub release tagged `v<version>`, with the commit subjects since the last release's tag as the notes (`gh release create v0.5.13 <zip> --notes-file <notes>`). The workflow below uploads it to Thunderstore. The maintainers do this with a local script that isn't in the repo.
 4. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
 
 README.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release.
@@ -81,8 +79,8 @@ Status and threat lines:
 - `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter. The index starts at 0, so the review shows index 4 as Hazard 5.
 
 Dive Stats lines:
-- `Grace period after a hit is N s on clock K` the first time a hit lands. Dodges aren't counted until this shows up, and `Grace period clock not found` means they won't be that session.
-- `Hit on the player counted as dodged at ...` for the first 5 dodges: the hit, who it came from, whether the grace period stamp moved and what the game's damage call returned. If dodges look wrong, this is where to start.
+- `Dodge seen inside a hit on the player` or `Dodge seen outside any hit` the first time each happens: which way dodge damage is being worked out.
+- `Run ended: WIN` (or `DIE`, `MISSED_DROPPOD`, `ABORT`) when the game ends the run.
 - `Interest at the drop pod: N gold, M nitra` every time the interest quirk pays out.
 
 Hook lines:
@@ -122,11 +120,15 @@ Hook lines:
 ## Dive Stats
 The review's third page. All of it is in the run file under `ps`, and runs from before 0.5.13 don't have it.
 - **Damage taken:** `Player.TakeDamage` is hooked, and a hit counts the health it took off. A hit bigger than the health left only counts what was left. Each one is credited to the attacker's enemy family as the game's kill counts name it, or to the map's damage source.
-- **Mitigated:** what a hit would have done past the health it took, as long as the player lived through it and the game didn't skip damage reduction for it, is counted as armor. A hit that takes no health outside the grace period after the last hit is counted as dodged, at its full damage before armor. Hits during the grace period, or while the game has the player invulnerable, count for nothing. The grace period is a time stamp on the player (`damageImmuneUntil`), and which clock it uses is read off the first hit that lands.
+- **Mitigated:** what a hit would have done past the health it took, as long as the player lived through it and the game didn't skip damage reduction for it, is counted as armor.
+- **Dodges:** counted from the game's own dodge event (`CoreGameEvents.TriggerPlayerDodge`). When it fires inside a hit on the player, that hit's damage counts as dodged, at what got through armor lately (a running share of each landed hit that armor let through), since armor never got to work on it. A dodge outside any hit counts as the average health a landed hit took. Hits that take no health and weren't dodged (the grace period after a hit, or the game making the player invulnerable) count for nothing.
 - **Healed:** `Player.Heal`, as the health actually gained. Regen is the game's `REGEN` heal type. Healing past full health is kept as overheal; max HP raises aren't.
 - **Lowest health and the Health graph:** the player's health share after every hit and heal, kept with each timeline sample.
 - **Biggest hit:** the largest single damage event the game reports as the player's, named after the weapon whose hit it was (the same pairing as the damage type split), the status ticking, or whatever melee or artifact code was running.
 - **Lootbugs:** every `Enemy.Die` of the game's `LOOTBUG` and `LOOTBUG_GOLDEN` kill families.
+- **Overkill:** the `playerOverkillDamage` the game hands `Enemy.Die`, added up.
+- **Final boss:** every stage boss is timed from `TriggerStageBossSpawned` to that enemy dying, and the last one is the final boss. With the Dreadnought Twins the game names one of the two, so the time may stop when that twin dies.
+- **Run result:** the end condition the game passes `TriggerCoreRunEnd` (win, died, missed the drop pod, abandoned), shown in the review header and kept in the run file as `res`.
 - **Exploders baited:** an exploder going off (see Exploders below) with no exploder blast taking health off the player within 0.75 seconds either side. Ones that do hurt the player pair off one for one.
 - **Interest:** the wallet's gold and nitra just before and after `QHandlerCurrencyInterest.OnDropPodEnter`, the only interest payout in the game.
 
@@ -171,7 +173,6 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `History.cs` | Saving, loading and pruning run files |
 | `Perf.cs` | Timing and error counting for the debug log |
 | `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
-| `package.ps1`, `package.bat` | Build, zip, and publish a GitHub release when the version is new |
 | `manifest.json`, `icon.png`, `README.md`, `LICENSE` | Thunderstore package: info, icon, the mod's page and the license |
 | `.github/ISSUE_TEMPLATE/bug_report.yml` | The bug report form: version, run, logs, DebugLog |
 | `DEVELOPING.md` | This file |
@@ -180,11 +181,12 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 ## Not Done Yet
 - Co-op isn't tracked.
 - Not seen in play yet: freezes, spreads and artifact ground zones (the run end log's `Not seen yet this session` line), map blocks naming hits (Salt Pits falling rocks), the pod rows from 0.5.11 and Bobby.
-- New in 0.5.13 and not checked in play yet: everything on the Dive Stats page, the shop HUD, dragging and the lock.
+- New in 0.5.13 and not checked in play yet: everything on the Dive Stats page, the run result, the shop HUD, dragging and the lock.
+- Default settings that change after release are moved over once for players still on the old default (`MoveOffOldDefaults` in `Settings.cs`, tracked in `turtle12.drgsurvivor.damagetracker.state.cfg`). 0.5.13 moved MinPercent from 0.5 to 0.
 - Icons are matched by sprite name. Any the game hasn't loaded yet show the mod's own version until it has. Stun and Frozen don't have a game icon we could find, so those are always the mod's.
 
 ## Contributing
-Branch and open a PR. Make sure `.\package.ps1 -NoRelease` builds clean first (it builds without publishing), and leave the version bump to the release. Nothing that allocates or logs per frame.
+Branch and open a PR. Make sure `dotnet build -c Release` builds clean first, and leave the version bump to the release. Nothing that allocates or logs per frame.
 
 ## License
 MIT, see `LICENSE`.

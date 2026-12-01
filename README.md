@@ -30,11 +30,13 @@ Read only. It doesn't change any game values, so achievements should still work.
   - A card per depth with its DPS, damage type mix, threat and what you picked up there
 - Lanes page puts every source in its own lane on one timeline, so you can trace a spike back to what caused it
 - Dive Stats page
-  - Damage taken, healing (and how much was regen), damage mitigated by armor and dodges, lowest health
-  - Biggest hit you dealt and biggest hit you took, with what did it
+  - Damage taken, healing (and how much was Life Regen), damage mitigated by Armor and Dodge, how many hits you dodged, lowest health
+  - Biggest hit you dealt and biggest hit you took, with what did it, and total overkill damage
+  - How long the final boss took to kill
   - Who hurt you the most, by enemy type
-  - Lootbugs killed, exploders baited into going off, gold and nitra interest paid at the drop pod
+  - Lootbugs killed, Exploders baited into going off without hurting you, Gold and Nitra interest paid at the Drop Pod
   - Health over the whole run on one graph
+- The header shows the mission, hazard level, biome and how the run ended
 - Controls
   - Tab or 1, 2, 3 switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
   - Runs are numbered oldest first, so the latest is "Run N / N"

@@ -139,6 +139,9 @@ namespace DamageTracker
             hpFrac = 1f;
             OffAt.Clear();
             BlastAt.Clear();
+            playerHits = 0;
+            dodgedInHit = haveArmor = false;
+            armorKept = 1f;
             nextSample = 0f;
             nextCalib = 30f;
             depth = -1;
@@ -402,10 +405,11 @@ namespace DamageTracker
         // exploder dying with health left, unless a pod or other feature is landing on it, is the exploder going off, not
         // damage to it. That usually happens outside the exploder hooks: its Explode() is too small to hook (a few
         // instructions the game shares), and in 0.5.11 every "killed outright with no known cause" in a run was an exploder.
-        public static void Killed(Enemy e)
+        public static void Killed(Enemy e, long overkill)
         {
             if (Run == null || e == null) return;
             CountKill(e);
+            if (overkill > 0) Run.Stats.Overkill += overkill;
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
             if (hp <= 0) return;
@@ -672,14 +676,15 @@ namespace DamageTracker
         }
 
         // A hit on the player, from just before the game handles it. Ok is false when there is nothing to measure.
-        public struct PlayerHit { public bool Ok, Invul, Raw; public long Hp, Dmg; public float Until; public EDamageSource Src; public Entity By; }
+        public struct PlayerHit { public bool Ok, Raw; public long Hp, Dmg; public EDamageSource Src; public Entity By; }
 
         public static PlayerHit PlayerHitStart(Player p, long dmg, EDamageSource src, Entity by, bool ignoreReduction)
         {
             var h = new PlayerHit();
             if (Run == null || p == null) return h;
-            try { h.Hp = p.CurrentHP; h.Until = p.damageImmuneUntil; h.Invul = p.IsInvulnerable; } catch (Exception) { return h; }
+            try { h.Hp = p.CurrentHP; } catch (Exception) { return h; }
             h.Ok = true;
+            playerHits++;
             h.Dmg = dmg;
             h.Src = src;
             h.By = by;
@@ -688,20 +693,24 @@ namespace DamageTracker
         }
 
         // Health lost is damage taken. Whatever the hit would have done past that, with the player still alive, is what
-        // armor took off. A hit that takes no health outside the grace period after the last one was dodged, counted at
-        // its full damage, before armor. Hits during that grace period, or while the game makes the player invulnerable,
-        // count for nothing.
+        // armor took off. A hit the game reports as dodged (see Dodged) counts as dodge damage instead. Hits that take no
+        // health and weren't dodged (the grace period after a hit, or the game making the player invulnerable) count for
+        // nothing.
         public static void PlayerHitEnd(Player p, PlayerHit h, bool result)
         {
             var st = Run?.Stats;
             if (!h.Ok || st == null || h.Dmg <= 0) return;
             long after;
-            float until;
-            try { after = p.CurrentHP; until = p.damageImmuneUntil; } catch (Exception) { return; }
+            try { after = p.CurrentHP; } catch (Exception) { return; }
             long lost = h.Hp - Math.Max(0L, after);
+            if (dodgedInHit)
+            {
+                dodgedInHit = false;
+                st.DodgedDmg += h.Raw ? h.Dmg : h.Dmg * armorKept;
+                if (lost <= 0) return;
+            }
             if (lost > 0)
             {
-                if (immuneClock < 0) PickImmuneClock(until);
                 ReadHp(p);
                 if (hpFrac < st.LowHp) { st.LowHp = hpFrac; st.LowHpAt = Clock; }
                 st.HitsTaken++;
@@ -711,42 +720,38 @@ namespace DamageTracker
                 st.TakenBy[who] = v + lost;
                 if (lost > st.BigTaken) { st.BigTaken = lost; st.BigTakenBy = who; st.BigTakenAt = Clock; }
                 if (IsBlast(h.By, h.Src)) BlastHit();
-                if (!h.Raw && after > 0 && h.Dmg > lost) st.Armor += h.Dmg - lost;
+                if (!h.Raw && after > 0)
+                {
+                    float kept = Mathf.Clamp01(lost / (float)h.Dmg);
+                    armorKept = haveArmor ? Mathf.Lerp(armorKept, kept, 0.25f) : kept;
+                    haveArmor = true;
+                    if (h.Dmg > lost) st.Armor += h.Dmg - lost;
+                }
                 return;
             }
-            if (h.Invul || immuneClock < 0 || ImmuneNow() < h.Until) return;
+        }
+
+        // The game's own dodge event. Inside a hit on the player, that hit is what was dodged; its damage counts at what got
+        // through armor lately (armorKept), since armor never got to work on it. A dodge outside any hit counts as the
+        // average health a landed hit took.
+        private static int playerHits;
+        private static bool dodgedInHit, haveArmor;
+        private static float armorKept = 1f;
+
+        public static void Dodged()
+        {
+            var st = Run?.Stats;
+            if (st == null) return;
             st.Dodged++;
-            st.DodgedDmg += h.Dmg;
-            if (Settings.DebugLog.Value && st.Dodged <= 5)
-                Plugin.L.LogInfo("Hit on the player counted as dodged at " + Fmt.Time(Clock) + ": " + h.Dmg + " damage from " + HurtBy(h.By, h.Src) + ", grace period " +
-                    (h.Until == until ? "unchanged" : "set to " + until.ToString("0.00")) + ", game returned " + result);
+            if (playerHits > 0) { dodgedInHit = true; LogOnce("dodge-in", "Dodge seen inside a hit on the player"); return; }
+            LogOnce("dodge-out", "Dodge seen outside any hit on the player, its damage is the average landed hit");
+            if (st.HitsTaken > 0) st.DodgedDmg += st.Taken / st.HitsTaken;
         }
 
-        // The game keeps the end of the grace period after a hit as a time stamp. Which clock it uses is read off the first
-        // hit that lands: the one that puts the stamp a few seconds ahead. Until then no hit is counted as dodged.
-        private static int immuneClock = -1;
-
-        private static float Clock4(int i)
+        public static void PlayerHitDone(PlayerHit h)
         {
-            switch (i)
-            {
-                case 0: return Time.time;
-                case 1: return Time.unscaledTime;
-                case 2: return Time.timeSinceLevelLoad;
-                default: return Time.realtimeSinceStartup;
-            }
-        }
-
-        private static float ImmuneNow() => Clock4(immuneClock);
-
-        private static void PickImmuneClock(float until)
-        {
-            for (int i = 0; i < 4; i++)
-            {
-                float d = until - Clock4(i);
-                if (d >= 0f && d < 10f) { immuneClock = i; LogOnce("immuneclock", "Grace period after a hit is " + d.ToString("0.00") + " s on clock " + i); return; }
-            }
-            LogOnce("immuneclock?", "Grace period clock not found (stamp " + until.ToString("0.00") + ", game time " + Time.time.ToString("0.00") + "), so dodges are not counted");
+            if (h.Ok && playerHits > 0) playerHits--;
+            if (playerHits == 0) dodgedInHit = false;
         }
 
         // Who a hit on the player came from: the enemy family, as the game's kill counts name it, or the map.
@@ -966,6 +971,16 @@ namespace DamageTracker
                 Plugin.L.LogInfo("Run: mission " + r.Mission + ", biome " + (r.Biome ?? "?") + ", hazard level index " + hz + (r.Hazard < 0 ? " (not kept)" : "") + ", threat counter " + (Grower != null ? "found" : "not found"));
         }
 
+        // The game's run end, with how it went. It can come after the run is already saved, so that copy is saved again.
+        public static void RunEnded(ECoreRunEndCondition c)
+        {
+            var r = Run ?? Last;
+            if (r == null) return;
+            r.Result = Names.Result(c);
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Run ended: " + c);
+            if (r != Run && Settings.SaveRuns.Value) History.Save(r);
+        }
+
         public static void Event(string kind, string text)
         {
             var r = Run;
@@ -1007,7 +1022,7 @@ namespace DamageTracker
                     s = Add(name, Kind.Weapon, Names.DamageColor[ty], ty);
                     Weapons[name] = s;
                     Icons.Remember(name, h.Data?.Icon);
-                    Event("weapon", "New weapon: " + name);
+                    Event("weapon", "New Weapon: " + name);
                 }
                 s.Live.Add(h);
                 ByPtr[h.Pointer] = s;
@@ -1396,6 +1411,7 @@ namespace DamageTracker
             var en = o.TryCast<EnemySpawnArgs>()?.Enemy ?? o.TryCast<Enemy>();
             if (en == null) return;
             bossPtr = en.Pointer;
+            Run.Stats.Bosses.Add(new BossFight { Depth = Math.Max(0, depth), Start = Clock });
             Hooks.EnsureEnemyDeath();
         }
 
@@ -1405,7 +1421,9 @@ namespace DamageTracker
             var en = a.Enemy;
             if (en == null || en.Pointer != bossPtr) return;
             bossPtr = IntPtr.Zero;
-            Event("boss", "Boss killed");
+            var b = Run?.Stats.Bosses;
+            if (b != null && b.Count > 0 && b[b.Count - 1].End < 0) b[b.Count - 1].End = Clock;
+            Event("boss", "Boss Killed");
         }
 
         public static StatusFrame CurrentStatus() => new StatusFrame { Ctx = StatusCtx, Other = StatusOther };
@@ -1458,7 +1476,7 @@ namespace DamageTracker
                             int ty = Names.Dmg(s.Live[0].DamageType);
                             if (ty != s.Type)
                             {
-                                if (s.Type >= 0) Event("damagetype", s.Name + ": " + Names.Damage[s.Type] + " to " + Names.Damage[ty]);
+                                if (s.Type >= 0) Event("damagetype", s.Name + ": Changed from " + Names.Damage[s.Type] + " to " + Names.Damage[ty]);
                                 s.Type = ty;
                                 s.Color = Names.DamageColor[ty];
                             }

@@ -470,7 +470,7 @@ namespace DamageTracker
             {
                 float hs = Mathf.Round(Settings.NumberSize.Value * 0.8f);
                 Icons.Draw(new Rect(x + 2, y + 4, hs, hs), Icons.Get(locked ? Ico.Lock : Ico.Info), Txt.Dim, true);
-                st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), locked ? "Locked in place. Hover anything for details." : "Drag to move it. Hover anything for details.", st.Small, st.SmallD);
+                st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), locked ? "The meter is locked in place. Hover anything for details." : "Drag and drop to reposition the meter. Hover anything for details.", st.Small, st.SmallD);
             }
             if (lockShown)
             {
@@ -508,8 +508,8 @@ namespace DamageTracker
             {
                 bool locked = Settings.Locked.Value;
                 t.Title = locked ? "Locked" : "Unlocked"; t.Icon = Icons.Get(Ico.Lock); t.IconTint = locked ? Gfx.Amber : Txt.Main;
-                t.Sub = locked ? "The meter stays put" : "Drag the meter to move it";
-                t.Note = locked ? "Click to unlock it." : "Click to lock it in place.";
+                t.Sub = locked ? "The meter cannot be repositioned by dragging while locked." : "Drag and drop the meter to reposition it.";
+                t.Note = locked ? "Click to unlock the meter and allow moving it with the mouse." : "Click to lock the meter so the mouse cannot move it.";
                 return t;
             }
             if (kind == 0)
@@ -517,17 +517,20 @@ namespace DamageTracker
                 switch (id)
                 {
                     case 0:
-                        t.Title = "Crit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = Chips[0].Text + " of weapon hits crit";
-                        if (run != null && run.Rolls > 0) t.Row(Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls), "average crit chance rolled", Icons.Get(Ico.Crit), Txt.Dim);
-                        t.Note = "Above your crit chance means you're getting lucky.";
+                        t.Title = "Critical Hit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = Chips[0].Text + " of weapon hits were Critical Hits.";
+                        if (run != null && run.Rolls > 0) t.Row(Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls), "average Critical Chance rolled", Icons.Get(Ico.Crit), Txt.Dim);
+                        t.Note = "The real rate your weapons are landing Critical Hits, out of every hit that could crit. Anything above your Critical Chance is just good luck. Congrats.";
                         break;
-                    case 1: t.Title = "Super Crit Rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = Chips[1].Text + " of weapon hits super crit"; t.Note = "Crit chance past 100% rolls again for a super crit, dealing even more damage."; break;
+                    case 1:
+                        t.Title = "Multi Crit Rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = Chips[1].Text + " of weapon hits were Multi Crits.";
+                        t.Note = "Critical Chance past 100% rolls again for a Multi Crit, dealing even more damage than a normal Critical Hit.";
+                        break;
                     case 2:
-                        t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "Threat level right now";
-                        if (run != null) t.Row(run.MaxThreat.ToString(), "highest this run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
-                        t.Note = "Enemies get tougher as threat rises.";
+                        t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "The current in-game Threat level.";
+                        if (run != null) t.Row(run.MaxThreat.ToString(), "highest Threat level this run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
+                        t.Note = "Enemies get tougher as Threat rises.";
                         break;
-                    default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "Current depth"; t.Note = "The run review breaks the run down by depth."; break;
+                    default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "Current Depth level in the mission."; t.Note = "The Run Review breaks the run down by Depth."; break;
                 }
                 return t;
             }
@@ -537,10 +540,10 @@ namespace DamageTracker
                 var s = r.Src;
                 t.Title = s.Name; t.Icon = r.Chip; t.IconTint = r.Col; t.Accent = r.Col;
                 t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + KindName(s.Kind);
-                t.Row(Fmt.Num(s.Total), "damage, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Num(s.Total), "total damage, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
                 t.Row(Fmt.Num(s.Dps), "average DPS", Icons.Get(Ico.Dps), Txt.Value);
-                if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "crit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
-                for (int k = 1; k < Names.Shown; k++) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
+                if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "Critical Hit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
+                foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = DotNote(s.Type);
                 else if (s.Kind == Kind.Hazard) EnvTip(t, s);
                 return t;
@@ -551,8 +554,8 @@ namespace DamageTracker
             t.Title = src.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = "Status applied  ·  " + KindName(src.Kind);
             t.Row(sr.Rate, "applications per second", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(sr.Stacks, "applied in total, " + sr.Pct + " of all", Icons.Get(Ico.Dps), Txt.Value);
-            for (int k = 1; k < Names.Shown; k++) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), k == 6 ? "enemies frozen" : Names.Status[k], Icons.Status(k), Names.StatusColor[k]);
-            t.Note = (byRate ? "Bar length is applications per second." : "Bar length is total applications.") + " Burn, Corrode and Shock count stacks, Slow counts hits, Freeze counts enemies frozen.";
+            foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), k == 6 ? "enemies frozen" : k == 1 ? "hits that applied Slow" : Names.Status[k] + " stacks", Icons.Status(k), Names.StatusColor[k]);
+            t.Note = (byRate ? "Bar length is scaled to applications per second." : "Bar length is scaled to total applications.") + " Burn, Corrode and Shock count stacks, Slow counts each hit that applies it, and Freeze counts each enemy frozen.";
             return t;
         }
 
@@ -570,14 +573,14 @@ namespace DamageTracker
             }
             switch (s.Name)
             {
-                case "Exploders": t.Note = "Damage exploders did to other bugs when they blew up."; break;
-                case "Biome Hazards": t.Note = "Damage the map did to bugs: explosive plants and spores, falling icicles, twisters, hot rocks and red vines."; break;
-                case "Supply Pod": t.Note = "Anything a supply pod lands on (except you). Brood Harvest's exchange pods count too."; break;
-                case "Drop Pod": t.Note = "Anything the drop pod lands on."; break;
-                case "Bobby": t.Note = "Bugs Bobby hurt or flattened on Escort Duty."; break;
-                default: t.Note = "Damage to bugs that no weapon gets credit for. Turn on DebugLog to see where it came from."; break;
+                case "Exploders": t.Note = "Damage dealt to other enemies by Exploders the player set off, Mini and Cryo Exploders included."; break;
+                case "Biome Hazards": t.Note = "Damage dealt to enemies by triggered or passive biome hazards: explosive plants, explosive spores, green icicles, sand twisters, lava, Red Vines, falling rocks and more."; break;
+                case "Supply Pod": t.Note = "Damage dealt by the impact of Supply Pods when landing. Brood Harvest's exchange pods count too."; break;
+                case "Drop Pod": t.Note = "Damage dealt by the impact of the Drop Pod when landing."; break;
+                case "Bobby": t.Note = "Damage dealt to enemies by Bobby during Escort Duty."; break;
+                default: t.Note = "Damage dealt to enemies that no weapon or artifact gets credit for. Turn on DebugLog in the settings to log where it came from."; break;
             }
-            t.Note += " Counted in the run total here. The game's end screen leaves it out.";
+            t.Note += " It counts toward the run total here, but the game's own end screen leaves it out.";
         }
 
         public static string StatusLabel(int k) => k == 6 ? "enemies frozen" : Names.Status[k] + " applied";
@@ -586,8 +589,8 @@ namespace DamageTracker
         public static string DotNote(int type)
         {
             string status = type == 2 ? "Burn" : type == 3 ? "Corrode" : type == 5 ? "Shock" : null;
-            return (status != null ? status + " ticks from every source, together." : "Status ticks from every source, together.") +
-                   " The status panel shows who applied it. Status damage can't crit.";
+            return (status != null ? status + " damage ticks from every source together. The status panel shows where the " + status + " is being applied from."
+                                   : "Status damage ticks from every source together. The status panel shows where it is being applied from.") + " Status damage cannot crit.";
         }
 
         public static string KindName(Kind k)
@@ -595,9 +598,9 @@ namespace DamageTracker
             switch (k)
             {
                 case Kind.Weapon: return "Weapon";
-                case Kind.Dot: return "Damage over time";
+                case Kind.Dot: return "Damage Over Time";
                 case Kind.Hazard: return "Environment";
-                case Kind.Untracked: return "Source unknown";
+                case Kind.Untracked: return "Unknown Source";
                 case Kind.Direct: return "Melee";
                 case Kind.Artifact: return "Artifact";
             }
