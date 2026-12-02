@@ -84,6 +84,10 @@ Read only. It does not change any game values, and Steam achievements still work
 - Runs saved before 0.5.13 have no Dive Stats
 - A big game update can break it until we put out a fix
 
+## Feedback
+- Ideas, questions and anything else go in the feedback discussion: https://github.com/SpecialChurch/DRGSurvivor-DamageTracker/discussions/1
+- Bugs go in an issue, see below
+
 ## Reporting a bug
 - Open an issue at https://github.com/SpecialChurch/DRGSurvivor-DamageTracker/issues, the bug report form asks for everything below
 - Turn on **DebugLog** in the General settings, restart the game and play until it happens again
@@ -97,4 +101,5 @@ Read only. It does not change any game values, and Steam achievements still work
 
 ## Source
 - Code, issues and build notes: https://github.com/SpecialChurch/DRGSurvivor-DamageTracker
+- Every version's changes are in the Changelog tab, or CHANGELOG.md in the repo
 - MIT license

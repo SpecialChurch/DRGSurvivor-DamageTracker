@@ -19,7 +19,7 @@ cd <folder>
 dotnet build -c Release
 ```
 
-The DLL lands in `bin\Release\net6.0\DamageTracker.dll`. A package for r2modman's "Import local mod" is one zip with these five files at its root: `DamageTracker.dll`, `manifest.json`, `icon.png`, `README.md` and `LICENSE`.
+The DLL lands in `bin\Release\net6.0\DamageTracker.dll`. A package for r2modman's "Import local mod" is one zip with these six files at its root: `DamageTracker.dll`, `manifest.json`, `icon.png`, `README.md`, `CHANGELOG.md` and `LICENSE`.
 
 For quick testing, `dotnet build` skips the zip and copies the DLL into the profile: into the folder of the copy already installed (Unknown-DamageTracker for an import, SpecialChurch-DamageTracker from Thunderstore), or `plugins\DamageTracker` if there is none. The game loads the new DLL, but r2modman's mod list keeps showing the version and description it installed. To update those, uninstall it in r2modman and import the zip.
 
@@ -30,11 +30,12 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 
 ## Releasing
 1. Bump the version in `Plugin.cs` and `manifest.json` together.
-2. Commit and push to master.
-3. Build the zip (above) and publish it as a GitHub release tagged `v<version>`, with the commit subjects since the last release's tag as the notes (`gh release create v0.5.13 <zip> --notes-file <notes>`). The workflow below uploads it to Thunderstore. The maintainers do this with a local script that is not in the repo.
-4. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
+2. Add the version's section at the top of `CHANGELOG.md`: `## 0.5.14 (date)`, then short lines in the game's wording for the big changes, small ones grouped into one line, and a Fixes list for bug fixes.
+3. Commit and push to master.
+4. Build the zip (above) and publish it as a GitHub release tagged `v<version>`, with that `CHANGELOG.md` section as the notes (`gh release create v0.5.14 <zip> --notes-file <notes>`). The workflow below uploads it to Thunderstore. The maintainers do this with a local script that is not in the repo.
+5. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
 
-README.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release.
+README.md, CHANGELOG.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release. Thunderstore's Changelog tab reads `CHANGELOG.md` from the zip; versions up to 0.5.13 shipped without one, so their tab says there is none.
 
 ## Names in the Repo
 Only the nicknames Turtle-12 and SlyVitality go in commits, code, docs and releases. Set them for this repo once, so your global git identity is never used here:
@@ -42,7 +43,7 @@ Only the nicknames Turtle-12 and SlyVitality go in commits, code, docs and relea
 git config user.name "Turtle-12"
 git config user.email "turtle-12@specialchurch.invalid"
 ```
-(SlyVitality: `SlyVitality` and `slyvitality@specialchurch.invalid`.) The `.invalid` addresses never link a commit to a GitHub account. No co-author or tool credit lines in commit messages. Release notes come from commit subjects rather than GitHub's generated notes, which name contributors by their GitHub accounts.
+(SlyVitality: `SlyVitality` and `slyvitality@specialchurch.invalid`.) The `.invalid` addresses never link a commit to a GitHub account. No co-author or tool credit lines in commit messages. Release notes come from `CHANGELOG.md` rather than GitHub's generated notes, which name contributors by their GitHub accounts.
 
 ## Publishing to Thunderstore
 Each published GitHub release is uploaded to Thunderstore by `.github/workflows/thunderstore.yml`, so r2modman users get it as a normal update. The job uploads the release's zip as it is: it builds nothing, since the build needs the game's interop DLLs. Prereleases are skipped. Settings live in `thunderstore.toml` (community `deep-rock-galactic-survivor`, category `mods`). The BepInEx dependency in `manifest.json` makes r2modman install BepInExPack IL2CPP along with the mod.
