@@ -30,7 +30,7 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 
 ## Releasing
 1. Bump the version in `Plugin.cs` and `manifest.json` together.
-2. Add the version's section at the top of `CHANGELOG.md`: `## 0.5.14 (date)`, then short lines in the game's wording for the big changes, small ones grouped into one line, and a Fixes list for bug fixes.
+2. Add the version's section at the top of `CHANGELOG.md`: `## 0.5.14 (date)`, then one short line per change. The changelog is for the players using the mod, not a record of our dev work: write what a player sees or can now do, in plain words and the game's names ("Fixed the meter not showing in the shop between Depths"), and leave out how it was done, internal names and anything only we would notice. Group small changes, and put the fixes last as "Fixed ..." lines. It starts at 0.5.11, the first Thunderstore release.
 3. Commit and push to master.
 4. Build the zip (above) and publish it as a GitHub release tagged `v<version>`, with that `CHANGELOG.md` section as the notes (`gh release create v0.5.14 <zip> --notes-file <notes>`). The workflow below uploads it to Thunderstore. The maintainers do this with a local script that is not in the repo.
 5. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
