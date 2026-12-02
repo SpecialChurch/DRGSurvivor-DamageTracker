@@ -35,7 +35,7 @@ dotnet build -p:BepInExDir="D:\path\to\profile\BepInEx"
 4. Build the zip (above) and publish it as a GitHub release tagged `v<version>`, with that `CHANGELOG.md` section as the notes (`gh release create v0.5.14 <zip> --notes-file <notes>`). The workflow below uploads it to Thunderstore. The maintainers do this with a local script that is not in the repo.
 5. Check the run under Actions, or `gh run list --workflow thunderstore.yml`.
 
-README.md, CHANGELOG.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release. Thunderstore's Changelog tab reads `CHANGELOG.md` from the zip; versions up to 0.5.13 shipped without one, so their tab says there is none.
+README.md, CHANGELOG.md, icon.png, manifest.json and LICENSE ship inside the zip, so a change to any of them shows on Thunderstore with the next release. The README's pictures are links to `screenshots/` on master, read live. Every published version's README keeps its own links, so a screenshot a released README uses stays in the folder under the same name: add new ones beside it, and only remove old ones once no released README points at them. Thunderstore's Changelog tab reads `CHANGELOG.md` from the zip; versions up to 0.5.13 shipped without one, so their tab says there is none.
 
 ## Names in the Repo
 Only the nicknames Turtle-12 and SlyVitality go in commits, code, docs and releases. Set them for this repo once, so your global git identity is never used here:

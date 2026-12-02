@@ -41,6 +41,8 @@ Read only: it changes no game values, and Steam achievements still work.
 ## Settings
 - Change them in game with ModMenu by tobipolar, or in BepInEx/config/turtle12.drgsurvivor.damagetracker.cfg
 
+![The settings in ModMenu](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/mod-setting-example-requiressettinsmod.png)
+
 ## Known issues
 - We only test in single player. In co-op it tracks your own damage only.
 - Environment damage counts toward the run total, so our total can be a bit higher than the game's. Player Only in the Run Review leaves it out.
