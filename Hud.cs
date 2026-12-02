@@ -187,7 +187,7 @@ namespace DamageTracker
             long t5 = Stopwatch.GetTimestamp();
 
             var tip = new TipData { Title = "Warm up", Sub = sample, Note = sample, Icon = Icons.Get(Ico.Dps) };
-            tip.Row("1", "warm up", Icons.Get(Ico.Dps));
+            tip.Row("1", "Warm Up", Icons.Get(Ico.Dps));
             TipBox.Draw(tip, r, new Rect(-6000f, -6000f, 3000f, 3000f), 1f);
             long t6 = Stopwatch.GetTimestamp();
 
@@ -251,7 +251,7 @@ namespace DamageTracker
                 };
             }
             float clock = Mathf.Max(1f, Tracker.Clock);
-            sub = Fmt.Num(total) + "  ·  " + Fmt.Num(total / clock) + " dps";
+            sub = "Total: " + Fmt.Num(total) + "  ·  DPS: " + Fmt.Num(total / clock);
             nChips = 0;
             if (run.Rolls > 0)
             {
@@ -303,7 +303,7 @@ namespace DamageTracker
             double top = nStat > 0 ? (byRate ? list[0].StackRate : list[0].Applied) : 0;
             bool share = Settings.StatusBarBasis.Value == "Share of total";
             float clock = Mathf.Max(1f, Tracker.Clock);
-            statSub = Fmt.Num(all) + "  ·  " + Fmt.Num(all / clock) + " aps";
+            statSub = "Total: " + Fmt.Num(all) + "  ·  APS: " + Fmt.Num(all / clock);
             for (int i = 0; i < nStat; i++)
             {
                 var s = list[i];
@@ -518,17 +518,20 @@ namespace DamageTracker
                 switch (id)
                 {
                     case 0:
-                        t.Title = "Critical Hit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = Chips[0].Text + " of weapon hits were Critical Hits.";
-                        if (run != null && run.Rolls > 0) t.Row(Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls), "average Critical Chance rolled", Icons.Get(Ico.Crit), Txt.Dim);
+                        t.Title = "Critical Hit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = "Share of weapon hits that were Critical Hits.";
+                        t.Row(Chips[0].Text, "Critical Hit Rate", Icons.Get(Ico.Crit));
+                        if (run != null && run.Rolls > 0) t.Row(Fmt.Pct(run.ChanceSum * 100.0 / run.Rolls), "Average Critical Chance", Icons.Get(Ico.Crit), Txt.Dim);
                         t.Note = "The real rate your weapons are landing Critical Hits, out of every hit that could crit. Anything above your Critical Chance is just good luck. Congrats.";
                         break;
                     case 1:
-                        t.Title = "Multi Crit Rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = Chips[1].Text + " of weapon hits were Multi Crits.";
+                        t.Title = "Multi Crit Rate"; t.Icon = Icons.Get(Ico.SuperCrit); t.IconTint = Txt.Value; t.Sub = "Share of weapon hits that were Multi Crits.";
+                        t.Row(Chips[1].Text, "Multi Crit Rate", Icons.Get(Ico.SuperCrit), Txt.Value);
                         t.Note = "Critical Chance past 100% rolls again for a Multi Crit, dealing even more damage than a normal Critical Hit.";
                         break;
                     case 2:
                         t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = new Color(1f, 0.42f, 0.22f); t.Sub = "The current in-game Threat level.";
-                        if (run != null) t.Row(run.MaxThreat.ToString(), "highest Threat level this run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
+                        t.Row(Tracker.CurThreat.ToString(), "Current Threat", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
+                        if (run != null) t.Row(run.MaxThreat.ToString(), "Highest Threat This Run", Icons.Get(Ico.Threat), new Color(1f, 0.42f, 0.22f));
                         t.Note = "Enemies get tougher as Threat rises.";
                         break;
                     default: t.Title = "Depth"; t.Icon = Icons.Get(Ico.Depth); t.IconTint = Gfx.Amber; t.Sub = "Current Depth level in the mission."; t.Note = "The Run Review breaks the run down by Depth."; break;
@@ -541,9 +544,10 @@ namespace DamageTracker
                 var s = r.Src;
                 t.Title = s.Name; t.Icon = r.Chip; t.IconTint = r.Col; t.Accent = r.Col;
                 t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + KindName(s.Kind);
-                t.Row(Fmt.Num(s.Total), "total damage, " + Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0) + " of all damage", Icons.Get(Ico.Dps), Txt.Value);
-                t.Row(Fmt.Num(s.Dps), "average DPS", Icons.Get(Ico.Dps), Txt.Value);
-                if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "Critical Hit rate over " + Fmt.Num(s.Hits) + " hits", Icons.Get(Ico.Crit));
+                t.Row(Fmt.Num(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0), "Share of All Damage", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Num(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
+                if (s.Hits > 0) { t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "Critical Hit Rate", Icons.Get(Ico.Crit)); t.Row(Fmt.Num(s.Hits), "Hits", Icons.Get(Ico.Crit), Txt.Dim); }
                 foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = DotNote(s.Type);
                 else if (s.Kind == Kind.Hazard) EnvTip(t, s);
@@ -553,9 +557,10 @@ namespace DamageTracker
             var src = sr.Src;
             bool byRate = Settings.StatusSortBy.Value != "Total";
             t.Title = src.Name; t.Icon = sr.Chip; t.IconTint = sr.Col; t.Accent = sr.Col; t.Sub = "Status applied  ·  " + KindName(src.Kind);
-            t.Row(sr.Rate, "applications per second", Icons.Get(Ico.Dps), Txt.Value);
-            t.Row(sr.Stacks, "applied in total, " + sr.Pct + " of all", Icons.Get(Ico.Dps), Txt.Value);
-            foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), k == 6 ? "enemies frozen" : k == 1 ? "hits that applied Slow" : Names.Status[k] + " stacks", Icons.Status(k), Names.StatusColor[k]);
+            t.Row(sr.Rate, "Applications per Second", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(sr.Stacks, "Applied in Total", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(sr.Pct, "Share of All Status", Icons.Get(Ico.Dps), Txt.Value);
+            foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
             t.Note = (byRate ? "Bar length is scaled to applications per second." : "Bar length is scaled to total applications.") + " Burn, Corrode and Shock count stacks, Slow counts each hit that applies it (enemies already slowed included), and Freeze counts each enemy frozen.";
             return t;
         }
@@ -584,7 +589,8 @@ namespace DamageTracker
             t.Note += " It counts toward the run total here, but the game's own end screen leaves it out.";
         }
 
-        public static string StatusLabel(int k) => k == 6 ? "enemies frozen" : Names.Status[k] + " applied";
+        // A status count's label: stacks for Burn, Corrode, Shock and Stun, hits for Slow, enemies for Freeze.
+        public static string StatusLabel(int k) => k == 6 ? "Enemies Frozen" : k == 1 ? "Hits That Applied Slow" : Names.Status[k] + " Stacks";
 
         // Status ticks, by damage type: Fire is Burn, Acid is Corrode, Electrical is Shock.
         public static string DotNote(int type)

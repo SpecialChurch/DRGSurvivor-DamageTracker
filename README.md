@@ -4,6 +4,8 @@ The game tracks DPS per weapon. This shows the rest of the picture while you pla
 
 Read only. It does not change any game values, and Steam achievements still work with it installed.
 
+![The meter during a run](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/drone-run-example.png)
+
 ## In-run meter
 - One bar per **damage source**
   - Every weapon, each damage over time status, Bosco, melee, and any artifact or class artifact that deals damage
@@ -21,6 +23,8 @@ Read only. It does not change any game values, and Steam achievements still work
 - Shows in the shop too, so your numbers are right there while you pick upgrades. Can be turned off.
 - Drag it anywhere while paused or in the shop, it stays where you drop it. The lock next to it stops it moving.
 
+![A source tooltip on the meter](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/tooltip-drone-run-example.png)
+
 ## Run review
 - Opens on the end screen, or press **F8** in the main menu to look back at old runs
 - Briefing page
@@ -28,7 +32,19 @@ Read only. It does not change any game values, and Steam achievements still work
   - A few findings pulled from the run, like which Depth carried it or which weapon applied the most of a status
   - Graph of damage, DPS, or DPS by damage type across the run, with weapon and artifact pickups marked and Threat underneath
   - A card per Depth with its DPS, damage type mix, Threat and what you picked up there
+
+![Briefing page](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/run-review-briefing-drone-run-example.png)
+
+![A finding highlighted on the DPS graph](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/run-review-peakdpstooltipandhighlight-drone-run-example.png)
+
+![Milestones on the timeline](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/timeline-milestone-example.png)
+
+![Status Applied tooltip](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/run-review-statusapplicationexample-drone-run-example.png)
+
 - Lanes page puts every source in its own lane on one timeline, so you can trace a spike back to what caused it
+
+![Lanes page](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/run-review-lanes-drone-run-example.png)
+
 - Dive Stats page
   - Damage taken, healing (and how much was Life Regen), damage mitigated by Armor and Dodge, how many hits you dodged, lowest health
   - Biggest hit you dealt and biggest hit you took, with what did it, and total overkill damage
@@ -36,9 +52,12 @@ Read only. It does not change any game values, and Steam achievements still work
   - Who hurt you the most, by enemy type, plus enemy projectiles, explosions, Ground Zones and status effects
   - Lootbugs killed, Exploders baited into going off without hurting you, Gold and Nitra interest paid at the Drop Pod
   - Health over the whole run on one graph
+
+![Dive Stats page](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/run-review-dive-stats-example.png)
+
 - The header shows the mission, Hazard level, biome and how the run ended
 - Controls
-  - Tab or 1, 2, 3 switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
+  - Tab or 1, 2, 3 switches page, Newer and Older (or Left and Right) change run, Up and Down change graph
   - Runs are numbered oldest first, so the latest is "Run N / N"
   - Mouse wheel zooms the graph, click a Depth to zoom to it, Home resets
   - Escape or F8 closes it
@@ -56,6 +75,8 @@ Read only. It does not change any game values, and Steam achievements still work
 - Which columns show, sort by DPS or total, text sizes and colors, shadow or outline on text
 - Status panel on or off with its own columns, rows and sorting
 - Review key, opening the review automatically, how many runs to keep
+
+![The settings in ModMenu](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/mod-setting-example-requiressettinsmod.png)
 
 ## Known issues
 - Built and tested in single player. Co-op mods are not tested and only your own damage is tracked.

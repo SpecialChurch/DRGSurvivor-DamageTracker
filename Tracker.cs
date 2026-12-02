@@ -1001,8 +1001,34 @@ namespace DamageTracker
         {
             var r = Run ?? Last;
             if (r == null) return;
-            r.Result = Names.Result(c);
             if (Settings.DebugLog.Value) Plugin.L.LogInfo("Run ended: " + c);
+            // a fail the outro or the end screen already reported is not undone by a win here
+            if (r.Result > 0 && c == ECoreRunEndCondition.WIN) return;
+            SetResult(r, Names.Result(c));
+        }
+
+        public static void RunOutro(ECoreRunEndCondition c)
+        {
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("Run outro: " + c);
+            var r = Run ?? Last;
+            if (r != null && c != ECoreRunEndCondition.WIN) SetResult(r, Names.Result(c));
+        }
+
+        // The end screen's own win or fail call. A fail with a win as the end condition is shown as Mission Failed.
+        public static void EndScreenShown(ECoreRunEndCondition c, bool isWin)
+        {
+            if (Settings.DebugLog.Value) Plugin.L.LogInfo("End screen: " + c + ", " + (isWin ? "win" : "not a win"));
+            var r = Run ?? Last;
+            if (r == null) return;
+            int res = isWin ? Names.Result(ECoreRunEndCondition.WIN) : c == ECoreRunEndCondition.WIN ? Names.Result(ECoreRunEndCondition.DIE) : Names.Result(c);
+            if (res != r.Result) Plugin.L.LogInfo("The end screen says " + Names.Result(res) + ", the run end said " + (r.Result >= 0 ? Names.Result(r.Result) : "nothing"));
+            SetResult(r, res);
+        }
+
+        private static void SetResult(Run r, int res)
+        {
+            if (res < 0 || res == r.Result) return;
+            r.Result = res;
             if (r != Run && Settings.SaveRuns.Value) History.Save(r);
         }
 

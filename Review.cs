@@ -221,8 +221,8 @@ namespace DamageTracker
             switch (e.keyCode)
             {
                 case KeyCode.Escape: open = false; return true;
-                case KeyCode.LeftArrow: idx = Older(idx, runs.Count); shown = null; return true;
-                case KeyCode.RightArrow: idx = Newer(idx); shown = null; return true;
+                case KeyCode.LeftArrow: idx = Newer(idx); shown = null; return true;
+                case KeyCode.RightArrow: idx = Older(idx, runs.Count); shown = null; return true;
                 case KeyCode.UpArrow: if (page == 0) metric = (metric + 2) % 3; else laneMetric = 1 - laneMetric; return true;
                 case KeyCode.DownArrow: if (page == 0) metric = (metric + 1) % 3; else laneMetric = 1 - laneMetric; return true;
                 case KeyCode.Tab: page = (page + 1) % 3; return true;
@@ -304,8 +304,8 @@ namespace DamageTracker
             {
                 var s = run.Sources[i];
                 d.TotalText[i] = Fmt.Short(s.Total);
-                d.SubText[i] = (s.Type >= 0 ? Names.Damage[s.Type] : Hud.KindName(s.Kind)) + "  ·  " + Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0) +
-                    (s.Hits > 0 ? "  ·  " + Fmt.Pct(s.Crits * 100.0 / s.Hits) + " Crit" : "") + (s.Applied > 0 ? "  ·  " + Fmt.Short(s.Applied) + " status" : "");
+                d.SubText[i] = (s.Type >= 0 ? Names.Damage[s.Type] : Hud.KindName(s.Kind)) + "  ·  Share: " + Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0) +
+                    (s.Hits > 0 ? "  ·  Crit: " + Fmt.Pct(s.Crits * 100.0 / s.Hits) : "") + (s.Applied > 0 ? "  ·  Status: " + Fmt.Short(s.Applied) : "");
             }
 
             foreach (var ev in run.Events) if (ev.Kind != "upgrade") d.Evs.Add(ev);
@@ -340,13 +340,13 @@ namespace DamageTracker
                 sg.Name = "Depth " + (sg.Depth + 1);
                 sg.Time = Fmt.Time(sg.T0) + " to " + Fmt.Time(sg.T1);
                 sg.DpsText = Fmt.Short(sg.Dps);
-                sg.Share = Fmt.Share(stageSum > 0 ? sg.Dmg / stageSum : 0) + " of the run";
+                sg.Share = Fmt.Share(stageSum > 0 ? sg.Dmg / stageSum : 0);
             }
             Findings(d, stageSum);
             return d;
         }
 
-        private static string StatusLabel(int k) => k == 6 ? "enemies frozen" : Names.Status[k] + " applied";
+        private static string StatusLabel(int k) => Hud.StatusLabel(k);
 
         private static string StatusWord(int type)
         {
@@ -371,9 +371,10 @@ namespace DamageTracker
                 var sg = d.Stages[bi];
                 var f = new Finding { Icon = Ico.Depth, Tint = Gfx.Amber, Lead = sg.Name + " dealt " + Fmt.Share(sg.Dmg / stageSum) + " of all damage,", Rest = "at " + Fmt.Short(sg.Dps) + " DPS.",
                     Title = sg.Name + " carried the run", Span = true, A = sg.T0, B = sg.T1 };
-                f.Rows.Add(new[] { Fmt.Num(sg.Dmg), "damage in " + sg.Name });
-                f.Rows.Add(new[] { Fmt.Num(stageSum - sg.Dmg), "the other Depths together" });
-                if (bi > 0 && d.Stages[bi - 1].Dps > 0) f.Rows.Add(new[] { Fmt.Short(sg.Dps), "DPS, " + (sg.Dps / d.Stages[bi - 1].Dps).ToString("0.0", Inv) + "x " + d.Stages[bi - 1].Name });
+                f.Rows.Add(new[] { Fmt.Num(sg.Dmg), sg.Name + " Damage" });
+                f.Rows.Add(new[] { Fmt.Num(stageSum - sg.Dmg), "Other Depths Combined" });
+                f.Rows.Add(new[] { Fmt.Short(sg.Dps), sg.Name + " DPS" });
+                if (bi > 0 && d.Stages[bi - 1].Dps > 0) f.Rows.Add(new[] { (sg.Dps / d.Stages[bi - 1].Dps).ToString("0.0", Inv) + "x", "Compared to " + d.Stages[bi - 1].Name });
                 f.Note = "Highlighted on the graph.";
                 d.Finds.Add(f);
             }
@@ -415,8 +416,8 @@ namespace DamageTracker
                 int k = d.PeakK;
                 var f = new Finding { Icon = Ico.Dps, Tint = Txt.Value, Lead = "Peak of " + Fmt.Short(d.Peak) + " DPS at " + Fmt.Time(d.T[k]) + ",", Rest = "with Threat at " + smp[k].Threat + ".",
                     Title = "Peak DPS", Span = true, A = Mathf.Max(0, d.T[k] - d.Window * d.Interval), B = d.T[k] };
-                f.Rows.Add(new[] { Fmt.Num(d.Peak), "DPS over 10 seconds" });
-                f.Rows.Add(new[] { smp[k].Threat.ToString(), "Threat at the time" });
+                f.Rows.Add(new[] { Fmt.Num(d.Peak), "DPS Over 10 Seconds" });
+                f.Rows.Add(new[] { smp[k].Threat.ToString(), "Threat at the Time" });
                 f.Note = "Measured over 10 seconds, so very short spikes read a bit lower.";
                 d.Finds.Add(f);
             }
@@ -430,7 +431,7 @@ namespace DamageTracker
             {
                 var f = new Finding { Icon = Ico.Threat, Tint = Threat, Title = "Threat by Depth", Span = true, A = top.T0, B = Mathf.Max(top.ReachT, top.T0 + 1f),
                     Lead = "Threat reached " + top.Threat + " in " + top.Name + ",", Rest = Fmt.Time(top.ReachT - top.T0) + " into the Depth." };
-                foreach (var sg in d.Stages) f.Rows.Add(new[] { sg.Threat.ToString(), sg.Name + (sg.Threat > 0 ? ", " + Fmt.Time(sg.ReachT - sg.T0) + " in" : "") });
+                foreach (var sg in d.Stages) f.Rows.Add(new[] { ThreatReach(sg), sg.Name + " Max Threat" });
                 f.Note = ThreatNote(d);
                 d.Finds.Add(f);
             }
@@ -459,7 +460,7 @@ namespace DamageTracker
             {
                 var f = new Finding { Icon = Ico.Crit, Tint = Color.white, Title = "Critical Hit Luck", Lead = "Critical Hits landed on " + Fmt.Share(run.Crits / (double)run.Rolls) + " of hits,",
                     Rest = "with an average " + Fmt.Share(run.ChanceSum / run.Rolls) + " Critical Chance." };
-                f.Rows.Add(new[] { Fmt.Num(run.Rolls), "weapon hits rolled" });
+                f.Rows.Add(new[] { Fmt.Num(run.Rolls), "Weapon Hits Rolled" });
                 d.Finds.Add(f);
             }
         }
@@ -607,6 +608,42 @@ namespace DamageTracker
             return KindName(ev.Kind);
         }
 
+        // An event as a tooltip row, "Label: value". Events with nothing to name (objectives, pods, bosses) are the label
+        // alone.
+        private static void EvRow(Ev ev, out string label, out string value)
+        {
+            string t = ev.Text ?? "";
+            value = null;
+            switch (ev.Kind)
+            {
+                case "weapon":
+                case "artifact":
+                case "stage":
+                    label = KindName(ev.Kind); value = EvLabel(ev); return;
+                case "level":
+                    value = After(t, " Level: ", " level ");
+                    label = value != null ? EvLabel(ev) + " Level" : EvLabel(ev);
+                    return;
+                case "overclock":
+                    string w = Before(t, " Overclock: ", " overclock: ");
+                    label = w != null ? w + " Overclock" : "Overclock"; value = EvDetail(ev); return;
+                case "damagetype":
+                {
+                    string who = Before(t, ": ");
+                    string a = After(t, ": Changed from ", ": "), b = a != null ? After(a, " to ") : null;
+                    if (who != null && a != null && b != null) { label = who + " Damage Type"; value = a.Substring(0, a.Length - b.Length - 4) + " to " + b; return; }
+                    label = t; return;
+                }
+                case "threat":
+                    label = "Threat"; value = After(t, "Threat ") ?? t; return;
+                default:
+                    label = EvLabel(ev); return;
+            }
+        }
+
+        // A Depth's highest Threat, and how far into the Depth it got there.
+        private static string ThreatReach(StageInfo sg) => sg.Threat > 0 ? sg.Threat + ", " + Fmt.Time(sg.ReachT - sg.T0) + " into the Depth" : "0";
+
         // The overclock's name. Runs from 0.5.13 on save the name the game shows. Older runs saved the asset's name
         // ("B OverclockStatMod DroneCount"), which is made readable here ("Stat Mod: Drone Count").
         private static string EvDetail(Ev ev)
@@ -668,15 +705,16 @@ namespace DamageTracker
 
         private static TipData ClusterTip(Cluster c)
         {
-            var t = new TipData { Title = Fmt.Time(c.Evs[0].T) + (c.Evs.Count > 1 ? "  ·  " + c.Evs.Count + " events" : ""), Icon = Icons.Get(KindIcon(c.Top.Kind)), IconTint = KindColor(c.Top.Kind), Accent = KindColor(c.Top.Kind) };
+            var t = new TipData { Title = Fmt.Time(c.Evs[0].T) + (c.Evs.Count > 1 ? "  ·  Events: " + c.Evs.Count : ""), Icon = Icons.Get(KindIcon(c.Top.Kind)), IconTint = KindColor(c.Top.Kind), Accent = KindColor(c.Top.Kind) };
             t.Sub = "Depth " + (DepthAt(c.Evs[0].T) + 1);
             int shown = 0;
             foreach (var ev in c.Evs)
             {
                 if (shown++ >= 9) break;
-                t.Row(EvLabel(ev), EvKind(ev), Icons.Get(KindIcon(ev.Kind)), KindColor(ev.Kind));
+                EvRow(ev, out string label, out string value);
+                t.Row(value, label, Icons.Get(KindIcon(ev.Kind)), KindColor(ev.Kind));
             }
-            if (c.Evs.Count > 9) t.Note = (c.Evs.Count - 9) + " more here. Zoom in to separate them.";
+            if (c.Evs.Count > 9) t.Note = "There are " + (c.Evs.Count - 9) + " more here. Zoom in to separate them.";
             return t;
         }
 
@@ -772,13 +810,14 @@ namespace DamageTracker
             var s = run.Sources[i];
             var t = new TipData { Title = s.Name, Icon = Hud.IconFor(s), IconTint = D.Col[i], Accent = D.Col[i] };
             t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + Hud.KindName(s.Kind);
-            t.Row(Fmt.Num(s.Total), "total damage, " + Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0) + " of the run", Icons.Get(Ico.Dps), Txt.Value);
-            t.Row(Fmt.Num(s.Dps), "average DPS", Icons.Get(Ico.Dps), Txt.Value);
-            if (s.Hits > 0) t.Row(Fmt.Share(s.Crits / (double)s.Hits), "of " + Fmt.Num(s.Hits) + " hits were Critical Hits", Icons.Get(Ico.Crit));
+            t.Row(Fmt.Num(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0), "Share of the Run", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(Fmt.Num(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
+            if (s.Hits > 0) { t.Row(Fmt.Share(s.Crits / (double)s.Hits), "Critical Hit Rate", Icons.Get(Ico.Crit)); t.Row(Fmt.Num(s.Hits), "Hits", Icons.Get(Ico.Crit), Txt.Dim); }
             double mixSum = 0;
             int kinds = 0;
             for (int k = 0; k < 6; k++) { mixSum += s.Dmg[k]; if (s.Dmg[k] > 0) kinds++; }
-            if (kinds >= 2) for (int k = 0; k < 6; k++) if (s.Dmg[k] / mixSum >= 0.01) t.Row(Fmt.Share(s.Dmg[k] / mixSum), Names.Damage[k] + " damage", Icons.Type(k), Names.DamageColor[k]);
+            if (kinds >= 2) for (int k = 0; k < 6; k++) if (s.Dmg[k] / mixSum >= 0.01) t.Row(Fmt.Share(s.Dmg[k] / mixSum), Names.Damage[k] + " Damage", Icons.Type(k), Names.DamageColor[k]);
             foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
             if (s.Kind == Kind.Dot) t.Note = Hud.DotNote(s.Type);
             else if (s.Kind == Kind.Hazard) Hud.EnvTip(t, s);
@@ -790,13 +829,15 @@ namespace DamageTracker
 
         private static TipData StageTip(StageInfo sg)
         {
-            var t = new TipData { Title = sg.Name, Sub = sg.Time + "  ·  " + Fmt.Time(sg.T1 - sg.T0) + " long", Icon = Icons.Get(Ico.Depth), IconTint = Gfx.Amber };
-            t.Row(Fmt.Num(sg.Dmg), "total damage, " + sg.Share, Icons.Get(Ico.Dps), Txt.Value);
+            var t = new TipData { Title = sg.Name, Sub = sg.Time, Icon = Icons.Get(Ico.Depth), IconTint = Gfx.Amber };
+            t.Row(Fmt.Time(sg.T1 - sg.T0), "Length", Icons.Get(Ico.Clock), Txt.Dim);
+            t.Row(Fmt.Num(sg.Dmg), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
+            t.Row(sg.Share, "Share of the Run", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(Fmt.Num(sg.Dps), "DPS", Icons.Get(Ico.Dps), Txt.Value);
-            t.Row(sg.Threat.ToString(), "highest Threat in this Depth", Icons.Get(Ico.Threat), Threat);
+            t.Row(sg.Threat.ToString(), "Highest Threat", Icons.Get(Ico.Threat), Threat);
             int best = -1;
             foreach (int i in D.Order) if (best < 0 || sg.Src[i] > sg.Src[best]) best = i;
-            if (best >= 0 && sg.Dmg > 0) t.Row(D.Run.Sources[best].Name, "led with " + Fmt.Share(sg.Src[best] / sg.Dmg), Hud.ChipIcon(D.Run.Sources[best]), D.Col[best]);
+            if (best >= 0 && sg.Dmg > 0) t.Row(D.Run.Sources[best].Name + " (" + Fmt.Share(sg.Src[best] / sg.Dmg) + ")", "Top Source", Hud.ChipIcon(D.Run.Sources[best]), D.Col[best]);
             t.Note = "Click to zoom the graph to this Depth. Home resets the zoom.";
             return t;
         }
@@ -874,8 +915,8 @@ namespace DamageTracker
                 if (!string.IsNullOrEmpty(run.Biome)) parts.Add(run.Biome);
                 if (run.Resumed) parts.Add("Continued from a save");
                 parts.Add(Fmt.Time(D.Dur));
-                parts.Add(Fmt.Short(run.Total) + " Total Damage");
-                if (D.Deepest > 0) parts.Add("Max Depth " + D.Deepest);
+                parts.Add("Total Damage: " + Fmt.Short(run.Total));
+                if (D.Deepest > 0) parts.Add("Max Depth: " + D.Deepest);
                 if (run.Result >= 0) parts.Add(Names.Result(run.Result));
                 string meta = string.Join("  ·  ", parts);
                 // shrinks to fit before the page buttons rather than running under them
@@ -894,19 +935,20 @@ namespace DamageTracker
             if (Button(R(1506, 16, 70, 32), "Close", false)) open = false;
         }
 
-        // Runs are numbered oldest first, so the newest is "Run N / N" and the right button counts up toward it. The list
-        // itself is kept newest first (idx 0). The arrow keys step the same way.
+        // Runs are numbered oldest first, so the newest is "Run N / N". Newer sits on the left and Older on the right, the
+        // way a list of runs reads newest first, and the Left and Right arrow keys step the same way. The list itself is
+        // kept newest first (idx 0).
         private static int Older(int i, int count) => Mathf.Clamp(i + 1, 0, Mathf.Max(count - 1, 0));
         private static int Newer(int i) => Mathf.Max(i - 1, 0);
         private static string RunLabel(int i, int count) => count == 0 ? "No runs" : "Run " + (count - i) + " / " + count;
 
         private static void RunStepper()
         {
-            var older = R(1296, 16, 64, 32);
-            var newer = R(1436, 16, 64, 32);
-            if (idx < runs.Count - 1 ? Button(older, "< Older", false, 13) : Inert(older, "< Older", 13)) { idx = Older(idx, runs.Count); shown = null; }
+            var newer = R(1296, 16, 64, 32);
+            var older = R(1436, 16, 64, 32);
+            if (idx > 0 ? Button(newer, "< Newer", false, 13) : Inert(newer, "< Newer", 13)) { idx = Newer(idx); shown = null; }
             T(R(1362, 16, 72, 32), RunLabel(idx, runs.Count), 13, Gfx.Amber, TextAnchor.MiddleCenter, Txt.Head);
-            if (idx > 0 ? Button(newer, "Newer >", false, 13) : Inert(newer, "Newer >", 13)) { idx = Newer(idx); shown = null; }
+            if (idx < runs.Count - 1 ? Button(older, "Older >", false, 13) : Inert(older, "Older >", 13)) { idx = Older(idx, runs.Count); shown = null; }
         }
 
         // A button with nowhere to go: drawn faded and never clicked.
@@ -954,10 +996,10 @@ namespace DamageTracker
                 Gfx.Disc(new Vector2(px, py), 5f * u, PanelBg);
                 Gfx.Disc(new Vector2(px, py), 3.5f * u, Gfx.Amber);
             }
-            T(R(250, 152, 208, 16), "DPS over the run, peaking at " + Fmt.Short(D.Peak), 11, Txt.Dim, TextAnchor.MiddleRight);
+            T(R(250, 152, 208, 16), "Peak DPS: " + Fmt.Short(D.Peak), 11, Txt.Dim, TextAnchor.MiddleRight);
 
             // Chips as wide as their text needs, with what is left shared out, so a long average never gets cut off.
-            string[] text = { Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0) + " Avg DPS", Fmt.Time(D.Dur), "Max Threat " + run.MaxThreat, run.Rolls > 0 ? Fmt.Share(run.Crits / (double)run.Rolls) + " Crit" : "No Crit rolls" };
+            string[] text = { "Avg DPS: " + Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0), Fmt.Time(D.Dur), "Max Threat: " + run.MaxThreat, run.Rolls > 0 ? "Crit Rate: " + Fmt.Share(run.Crits / (double)run.Rolls) : "No Crit Rolls" };
             Ico[] ic = { Ico.Dps, Ico.Clock, Ico.Threat, Ico.Crit };
             Color[] tint = { Txt.Value, Txt.Dim, Threat, Color.white };
             float avail = 428f - 18f, sum = 0f, cx = 38f;
@@ -987,16 +1029,16 @@ namespace DamageTracker
                 case 1: t.Title = "Time Spent"; t.Icon = Icons.Get(Ico.Clock); t.Sub = "From landing to the end screen."; t.Note = "Time spent paused does not count."; break;
                 case 2:
                     t.Title = "Threat"; t.Icon = Icons.Get(Ico.Threat); t.IconTint = Threat; t.Accent = Threat; t.Sub = "Highest Threat level in each Depth.";
-                    foreach (var sg in D.Stages) t.Row(sg.Threat.ToString(), sg.Name, Icons.Get(Ico.Threat), Threat);
+                    foreach (var sg in D.Stages) t.Row(ThreatReach(sg), sg.Name + " Max Threat", Icons.Get(Ico.Threat), Threat);
                     t.Note = ThreatNote(D) + " The orange bars under the graph show Threat over time.";
                     break;
                 default:
                     t.Title = "Critical Hit Rate"; t.Icon = Icons.Get(Ico.Crit); t.Sub = "Share of weapon hits that were Critical Hits.";
                     if (run.Rolls > 0)
                     {
-                        t.Row(Fmt.Share(run.Crits / (double)run.Rolls), "Critical Hits", Icons.Get(Ico.Crit));
-                        t.Row(Fmt.Share(run.ChanceSum / run.Rolls), "average Critical Chance rolled", Icons.Get(Ico.Crit), Txt.Dim);
-                        t.Row(Fmt.Share(run.Supers / (double)run.Rolls), "Multi Crits", Icons.Get(Ico.SuperCrit), Txt.Value);
+                        t.Row(Fmt.Share(run.Crits / (double)run.Rolls), "Critical Hit Rate", Icons.Get(Ico.Crit));
+                        t.Row(Fmt.Share(run.ChanceSum / run.Rolls), "Average Critical Chance", Icons.Get(Ico.Crit), Txt.Dim);
+                        t.Row(Fmt.Share(run.Supers / (double)run.Rolls), "Multi Crit Rate", Icons.Get(Ico.SuperCrit), Txt.Value);
                     }
                     t.Note = "Anything above your Critical Chance is just good luck. Congrats.";
                     break;
@@ -1079,7 +1121,7 @@ namespace DamageTracker
                 }
                 y += 37;
             }
-            if (D.Order.Length > visible) T(R(32, 806, 440, 14), (srcTop + 1) + " to " + Mathf.Min(D.Order.Length, srcTop + visible) + " of " + D.Order.Length + ", mouse wheel scrolls", 11, Txt.Faint, TextAnchor.MiddleRight);
+            if (D.Order.Length > visible) T(R(32, 806, 440, 14), "Showing " + (srcTop + 1) + " to " + Mathf.Min(D.Order.Length, srcTop + visible) + " of " + D.Order.Length + ", mouse wheel scrolls", 11, Txt.Faint, TextAnchor.MiddleRight);
 
             // status applied, whole run, as one segmented bar
             T(R(32, 822, 300, 18), "Status Applied", 12, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
@@ -1101,18 +1143,18 @@ namespace DamageTracker
                 if (hot) Gfx.Rim(seg, Color.white, 2f);
                 float is_ = 16 * u;
                 if (seg.width > is_ + 6 * u) Icons.Draw(new Rect(seg.x + 5 * u, seg.y + (seg.height - is_) / 2, is_, is_), Icons.Status(k), Gfx.Ink, false);
-                string label = Names.Status[k] + " " + Fmt.Short(run.StatusGlobal[k]);
+                string label = Names.Status[k] + ": " + Fmt.Short(run.StatusGlobal[k]);
                 if (seg.width > Txt.Width(label, Txt.Head, Fs(12)) + is_ + 16 * u) T(new Rect(seg.x + is_ + 9 * u, seg.y, seg.width - is_ - 10 * u, seg.height), label, 12, Gfx.Ink, TextAnchor.MiddleLeft, Txt.Head);
                 if (hot)
                 {
-                    var t = new TipData { Title = Names.Status[k], Sub = Fmt.Num(run.StatusGlobal[k]) + (k == 6 ? " enemies frozen." : k == 1 ? " hits applied Slow." : " stacks applied."), Icon = Icons.Status(k), IconTint = Names.StatusColor[k], Accent = Names.StatusColor[k] };
+                    var t = new TipData { Title = Names.Status[k], Sub = StatusLabel(k) + ": " + Fmt.Num(run.StatusGlobal[k]), Icon = Icons.Status(k), IconTint = Names.StatusColor[k], Accent = Names.StatusColor[k] };
                     double credited = 0;
-                    foreach (int i in D.Order) { var s = run.Sources[i]; if (s.Status[k] > 0) { t.Row(Fmt.Num(s.Status[k]), "by " + s.Name, Hud.ChipIcon(s), D.Col[i]); credited += s.Status[k]; } }
-                    if (k == 4 && run.Spread[4] > 0) t.Row(Fmt.Num(run.Spread[4]), "spread to nearby enemies", Icons.Get(Ico.Spread), Txt.Dim);
-                    if (k == 5 && run.Spread[5] > 0) t.Row(Fmt.Num(run.Spread[5]), "spread to nearby enemies", Icons.Get(Ico.Spread), Txt.Dim);
-                    if (k == 1 && run.StatusGlobal[6] > 0) t.Row(Fmt.Num(run.StatusGlobal[6]), "enemies frozen", Icons.Status(6), Names.StatusColor[6]);
-                    if (k == 6 && run.StatusGlobal[1] > 0) t.Row(Fmt.Num(run.StatusGlobal[1]), "hits that applied Slow", Icons.Status(1), Names.StatusColor[1]);
-                    if (credited < run.StatusGlobal[k] * 0.98) t.Note = Fmt.Num(run.StatusGlobal[k] - credited) + " of these have no known source.";
+                    foreach (int i in D.Order) { var s = run.Sources[i]; if (s.Status[k] > 0) { t.Row(Fmt.Num(s.Status[k]), s.Name, Hud.ChipIcon(s), D.Col[i]); credited += s.Status[k]; } }
+                    if ((k == 4 || k == 5) && run.Spread[k] > 0) t.Row(Fmt.Num(run.Spread[k]), "Spread to Nearby Enemies", Icons.Get(Ico.Spread), Txt.Dim);
+                    double rest = run.StatusGlobal[k] - credited - (k == 4 || k == 5 ? run.Spread[k] : 0);
+                    if (credited < run.StatusGlobal[k] * 0.98 && rest >= 1) t.Row(Fmt.Num(rest), "No Known Source", null, Txt.Dim);
+                    if (k == 1 && run.StatusGlobal[6] > 0) t.Row(Fmt.Num(run.StatusGlobal[6]), StatusLabel(6), Icons.Status(6), Names.StatusColor[6]);
+                    if (k == 6 && run.StatusGlobal[1] > 0) t.Row(Fmt.Num(run.StatusGlobal[1]), StatusLabel(1), Icons.Status(1), Names.StatusColor[1]);
                     if (k == 1) t.Note = (t.Note != null ? t.Note + " " : "") + "Slow counts each hit that applies it, enemies already slowed included.";
                     if (k == 1 || k == 6) t.Note = (t.Note != null ? t.Note + " " : "") + "Slow has a stacking chance to Freeze an enemy, so the two are shown side by side.";
                     ShowTip(t, seg);
@@ -1183,7 +1225,7 @@ namespace DamageTracker
                 {
                     int cnt = 0;
                     foreach (var ev in D.Evs) if (ev.Kind == keys[j]) cnt++;
-                    var t = new TipData { Title = KindName(keys[j]), Sub = "Milestone icon  ·  " + cnt + " in this run", Icon = Icons.Get(KindIcon(keys[j])), IconTint = KindColor(keys[j]), Accent = KindColor(keys[j]) };
+                    var t = new TipData { Title = KindName(keys[j]), Sub = "Milestone icon  ·  In This Run: " + cnt, Icon = Icons.Get(KindIcon(keys[j])), IconTint = KindColor(keys[j]), Accent = KindColor(keys[j]) };
                     t.Note = keys[j] == "stage" ? "Depths are the shaded bands and tags on the graph." : keys[j] == "threat" ? "Threat is shown by the orange bars under the graph." :
                         keys[j] == "level" ? "Level ups are the small grey ticks along the bottom of the icon lane." : "Events close together share one icon. The number on it says how many there are.";
                     ShowTip(t, r);
@@ -1343,7 +1385,7 @@ namespace DamageTracker
                 int k = NearestK(v0 + view * (mouse.x - plot.x) / plot.width);
                 float hx = xOf(D.T[k]);
                 Gfx.Fill(new Rect(hx, plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.55f));
-                var t = new TipData { Title = Fmt.Time(D.T[k]), Sub = "Depth " + (run.Samples[k].Depth + 1) + "  ·  Threat " + run.Samples[k].Threat, Icon = Icons.Get(Ico.Clock), IconTint = Txt.Dim };
+                var t = new TipData { Title = Fmt.Time(D.T[k]), Sub = "Depth " + (run.Samples[k].Depth + 1) + "  ·  Threat: " + run.Samples[k].Threat, Icon = Icons.Get(Ico.Clock), IconTint = Txt.Dim };
                 var rows = new List<KeyValuePair<double, int>>();
                 if (metric < 2)
                 {
@@ -1367,7 +1409,7 @@ namespace DamageTracker
                     for (int ty = 0; ty < 6; ty++) if (D.TypeDps[ty][k] > 0) rows.Add(new KeyValuePair<double, int>(D.TypeDps[ty][k], ty));
                     rows.Sort((a, b) => b.Key.CompareTo(a.Key));
                     foreach (var kv in rows) t.Key(Fmt.Short(kv.Key), Names.Damage[kv.Value], Names.DamageColor[kv.Value], false);
-                    t.Row(Fmt.Short(D.DpsAll[k]), "all sources", Icons.Get(Ico.Dps), Txt.Value);
+                    t.Row(Fmt.Short(D.DpsAll[k]), "All Sources", Icons.Get(Ico.Dps), Txt.Value);
                 }
                 if (t.Rows.Count == 0) t.Row("", "Nothing happened here", null, Txt.Dim);
                 ShowTip(t, new Rect(hx, plot.y + 30 * u, 1, 1));
@@ -1381,7 +1423,7 @@ namespace DamageTracker
             if (Hot(tl) || Hot(rib))
             {
                 var t = new TipData { Title = "Threat", Sub = "Bar height is the Threat level, 0 to " + D.ThreatTop + ".", Icon = Icons.Get(Ico.Threat), IconTint = Threat, Accent = Threat };
-                foreach (var sg in D.Stages) t.Row(sg.Threat.ToString(), "highest in " + sg.Name + (sg.Threat > 0 ? ", " + Fmt.Time(sg.ReachT - sg.T0) + " in" : ""), Icons.Get(Ico.Threat), Threat);
+                foreach (var sg in D.Stages) t.Row(ThreatReach(sg), sg.Name + " Max Threat", Icons.Get(Ico.Threat), Threat);
                 t.Note = ThreatNote(D);
                 ShowTip(t, Hot(tl) ? tl : new Rect(mouse.x, rib.y, 1, 1));
             }
@@ -1497,8 +1539,8 @@ namespace DamageTracker
 
         private static readonly Color Hurt = C(0xFF5A4E), Heal = C(0x5BE38A), GoldTint = C(0xFFC83D), NitraTint = C(0xFF4A3D);
 
-        // A card: icon and title, the number, and a few short lines beside it. The tooltip has the full story.
-        private struct Line { public string Value, Label; public Line(string v, string l) { Value = v; Label = l; } }
+        // A card: icon and title, the number, and a few short lines beside it as "Label: value". The tooltip has the rest.
+        private struct Line { public string Label, Value; public Line(string label, string value = null) { Label = label; Value = value; } }
         private sealed class Tile { public Ico Icon; public Color Tint; public string Label, Value; public readonly List<Line> Lines = new(4); public TipData Tip; }
         private static readonly List<Tile> tiles = new();
 
@@ -1508,6 +1550,8 @@ namespace DamageTracker
             tiles.Add(c);
             return c;
         }
+
+        private static string When(float t) => Fmt.Time(t) + ", Depth " + (DepthAt(t) + 1);
 
         private static void StatsPage()
         {
@@ -1523,57 +1567,57 @@ namespace DamageTracker
 
             tiles.Clear();
             var t = new TipData { Title = "Damage Taken", Sub = "Health lost to enemy and hazard hits.", Icon = Icons.Get(Ico.Hurt), IconTint = Hurt, Accent = Hurt };
-            t.Row(Fmt.Num(p.Taken), "health lost", Icons.Get(Ico.Hurt), Hurt);
-            t.Row(Fmt.Num(p.HitsTaken), "hits landed", Icons.Get(Ico.Hurt), Txt.Dim);
-            if (p.HitsTaken > 0) t.Row(Fmt.Num(p.Taken / p.HitsTaken), "health lost per hit on average", Icons.Get(Ico.Hurt), Txt.Dim);
+            t.Row(Fmt.Num(p.Taken), "Health Lost", Icons.Get(Ico.Hurt), Hurt);
+            t.Row(Fmt.Num(p.HitsTaken), "Hits Landed", Icons.Get(Ico.Hurt), Txt.Dim);
+            if (p.HitsTaken > 0) t.Row(Fmt.Num(p.Taken / p.HitsTaken), "Average per Hit", Icons.Get(Ico.Hurt), Txt.Dim);
             t.Note = "Each hit counts the health it took. A hit bigger than the health you had left only counts what you had.";
             var c = Card(Ico.Hurt, Hurt, "Damage Taken", Fmt.Num(p.Taken), t);
-            if (p.HitsTaken > 0) { c.Lines.Add(new Line(Fmt.Num(p.HitsTaken), p.HitsTaken == 1 ? "hit landed" : "hits landed")); c.Lines.Add(new Line(Fmt.Num(p.Taken / p.HitsTaken), "per hit on average")); }
-            else c.Lines.Add(new Line("", "No hits landed"));
+            if (p.HitsTaken > 0) { c.Lines.Add(new Line("Hits Landed", Fmt.Num(p.HitsTaken))); c.Lines.Add(new Line("Average per Hit", Fmt.Num(p.Taken / p.HitsTaken))); }
+            else c.Lines.Add(new Line("No hits landed"));
 
             t = new TipData { Title = "Healed", Sub = "Health gained back.", Icon = Icons.Get(Ico.Health), IconTint = Heal, Accent = Heal };
-            t.Row(Fmt.Num(p.Healed), "healed in total", Icons.Get(Ico.Health), Heal);
-            t.Row(Fmt.Num(p.Regen), "from Life Regen", Icons.Get(Ico.Regen), Heal);
-            t.Row(Fmt.Num(p.Healed - p.Regen), "from everything else", Icons.Get(Ico.Health), Txt.Dim);
-            if (p.Overheal >= 1) t.Row(Fmt.Num(p.Overheal), "wasted at full health", Icons.Get(Ico.Health), Txt.Faint);
+            t.Row(Fmt.Num(p.Healed), "Total Healed", Icons.Get(Ico.Health), Heal);
+            t.Row(Fmt.Num(p.Regen), "Life Regen", Icons.Get(Ico.Regen), Heal);
+            t.Row(Fmt.Num(p.Healed - p.Regen), "Everything Else", Icons.Get(Ico.Health), Txt.Dim);
+            if (p.Overheal >= 1) t.Row(Fmt.Num(p.Overheal), "Wasted at Full Health", Icons.Get(Ico.Health), Txt.Faint);
             t.Note = "Only health you actually got back counts. Healing past full health is listed as wasted.";
             c = Card(Ico.Health, Heal, "Healed", Fmt.Num(p.Healed), t);
-            c.Lines.Add(new Line(Fmt.Num(p.Regen), "from Life Regen"));
-            c.Lines.Add(new Line(Fmt.Num(p.Healed - p.Regen), "from everything else"));
-            if (p.Overheal >= 1) c.Lines.Add(new Line(Fmt.Num(p.Overheal), "wasted at full health"));
+            c.Lines.Add(new Line("Life Regen", Fmt.Num(p.Regen)));
+            c.Lines.Add(new Line("Everything Else", Fmt.Num(p.Healed - p.Regen)));
+            if (p.Overheal >= 1) c.Lines.Add(new Line("Wasted at Full Health", Fmt.Num(p.Overheal)));
 
             double incoming = p.Taken + p.Mitigated;
             t = new TipData { Title = "Mitigated", Sub = "Damage you never took.", Icon = Icons.Get(Ico.Armor), IconTint = Txt.Main };
-            t.Row(Fmt.Num(p.Armor), "taken off by Armor", Icons.Get(Ico.Armor), Txt.Main);
-            t.Row(Fmt.Num(p.DodgedDmg), "avoided by Dodge", Icons.Get(Ico.Dodge), Txt.Main);
-            if (incoming > 0) t.Row(Fmt.Share(p.Mitigated / incoming), "of all incoming damage", Icons.Get(Ico.Armor), Txt.Value);
+            t.Row(Fmt.Num(p.Armor), "Armor", Icons.Get(Ico.Armor), Txt.Main);
+            t.Row(Fmt.Num(p.DodgedDmg), "Dodge", Icons.Get(Ico.Dodge), Txt.Main);
+            if (incoming > 0) t.Row(Fmt.Share(p.Mitigated / incoming), "Share of Incoming Damage", Icons.Get(Ico.Armor), Txt.Value);
             t.Note = "Armor counts what it took off each hit that landed. Dodge counts what each dodged hit would have done after Armor.";
             c = Card(Ico.Armor, Txt.Main, "Mitigated", Fmt.Num(p.Mitigated), t);
-            c.Lines.Add(new Line(Fmt.Num(p.Armor), "by Armor"));
-            c.Lines.Add(new Line(Fmt.Num(p.DodgedDmg), "by Dodge"));
-            if (incoming > 0) c.Lines.Add(new Line(Fmt.Share(p.Mitigated / incoming), "of incoming damage"));
+            c.Lines.Add(new Line("Armor", Fmt.Num(p.Armor)));
+            c.Lines.Add(new Line("Dodge", Fmt.Num(p.DodgedDmg)));
+            if (incoming > 0) c.Lines.Add(new Line("Share of Incoming", Fmt.Share(p.Mitigated / incoming)));
 
             long tries = p.Dodged + p.HitsTaken;
             t = new TipData { Title = "Dodges", Sub = "Hits that Dodge negated completely.", Icon = Icons.Get(Ico.Dodge), IconTint = Txt.Main };
-            t.Row(Fmt.Num(p.Dodged), "hits dodged", Icons.Get(Ico.Dodge), Txt.Main);
-            t.Row(Fmt.Num(p.DodgedDmg), "damage avoided", Icons.Get(Ico.Dodge), Txt.Value);
-            if (tries > 0) t.Row(Fmt.Share(p.Dodged / (double)tries), "of the hits that came in", Icons.Get(Ico.Dodge), Txt.Dim);
-            t.Note = "Counted by the game's own dodge event. Damage avoided is what each dodged hit would have done after Armor.";
+            t.Row(Fmt.Num(p.Dodged), "Hits Dodged", Icons.Get(Ico.Dodge), Txt.Main);
+            t.Row(Fmt.Num(p.DodgedDmg), "Damage Avoided", Icons.Get(Ico.Dodge), Txt.Value);
+            if (tries > 0) t.Row(Fmt.Share(p.Dodged / (double)tries), "Dodge Rate", Icons.Get(Ico.Dodge), Txt.Dim);
+            t.Note = "Counted by the game's own dodge event. Dodge Rate is out of every hit that came in. Damage Avoided is what each dodged hit would have done after Armor.";
             c = Card(Ico.Dodge, Txt.Main, "Dodges", Fmt.Num(p.Dodged), t);
-            if (tries > 0) c.Lines.Add(new Line(Fmt.Share(p.Dodged / (double)tries), "of hits dodged"));
-            c.Lines.Add(new Line(Fmt.Num(p.DodgedDmg), "damage avoided"));
+            if (tries > 0) c.Lines.Add(new Line("Dodge Rate", Fmt.Share(p.Dodged / (double)tries)));
+            c.Lines.Add(new Line("Damage Avoided", Fmt.Num(p.DodgedDmg)));
 
-            t = new TipData { Title = "Biggest Hit Taken", Icon = Icons.Get(Ico.Hurt), IconTint = Hurt, Accent = Hurt };
+            t = new TipData { Title = "Biggest Hit Taken", Sub = "The most health lost to one hit.", Icon = Icons.Get(Ico.Hurt), IconTint = Hurt, Accent = Hurt };
             c = Card(Ico.Hurt, Hurt, "Biggest Hit Taken", p.BigTaken > 0 ? Fmt.Num(p.BigTaken) : "None", t);
             if (p.BigTaken > 0)
             {
-                t.Sub = "From " + p.BigTakenBy + " at " + Fmt.Time(p.BigTakenAt) + ".";
-                t.Row(Fmt.Num(p.BigTaken), "health lost in one hit", Icons.Get(Ico.Hurt), Hurt);
-                t.Row("Depth " + (DepthAt(p.BigTakenAt) + 1), "where it happened", Icons.Get(Ico.Depth), Gfx.Amber);
-                c.Lines.Add(new Line(p.BigTakenBy, null));
-                c.Lines.Add(new Line(Fmt.Time(p.BigTakenAt), "in Depth " + (DepthAt(p.BigTakenAt) + 1)));
+                t.Row(Fmt.Num(p.BigTaken), "Health Lost", Icons.Get(Ico.Hurt), Hurt);
+                t.Row(p.BigTakenBy, "From", Icons.Get(Ico.Hurt), Txt.Dim);
+                t.Row(When(p.BigTakenAt), "Time", Icons.Get(Ico.Depth), Gfx.Amber);
+                c.Lines.Add(new Line("From", p.BigTakenBy));
+                c.Lines.Add(new Line("Time", When(p.BigTakenAt)));
             }
-            else { t.Sub = "No hits landed."; c.Lines.Add(new Line("", "No hits landed")); }
+            else { t.Row("", "No hits landed", null, Txt.Dim); c.Lines.Add(new Line("No hits landed")); }
 
             float below50 = 0, below25 = 0;
             for (int k = 1; k < D.K; k++)
@@ -1584,54 +1628,55 @@ namespace DamageTracker
                 if (hp < 0.25f) below25 += dt;
             }
             bool close = p.LowHp < 0.25f;
-            t = new TipData { Title = "Lowest Health", Icon = Icons.Get(Ico.Health), IconTint = close ? Hurt : Heal, Accent = close ? Hurt : Heal };
-            t.Sub = p.LowHp < 1f ? "At " + Fmt.Time(p.LowHpAt) + ", in Depth " + (DepthAt(p.LowHpAt) + 1) + "." : "Never took damage.";
-            t.Row(Fmt.Time(below50), "time spent under half health", Icons.Get(Ico.Clock), Txt.Dim);
-            t.Row(Fmt.Time(below25), "time spent under a quarter health", Icons.Get(Ico.Clock), close ? Hurt : Txt.Dim);
-            t.Note = "The Health graph below shows your health over the whole run.";
+            t = new TipData { Title = "Lowest Health", Sub = "The lowest your health got.", Icon = Icons.Get(Ico.Health), IconTint = close ? Hurt : Heal, Accent = close ? Hurt : Heal };
             c = Card(Ico.Health, close ? Hurt : Heal, "Lowest Health", Fmt.Share(p.LowHp), t);
             if (p.LowHp < 1f)
             {
-                c.Lines.Add(new Line(Fmt.Time(p.LowHpAt), "in Depth " + (DepthAt(p.LowHpAt) + 1)));
-                c.Lines.Add(new Line(Fmt.Time(below50), "under half health"));
-                c.Lines.Add(new Line(Fmt.Time(below25), "under a quarter health"));
+                t.Row(Fmt.Share(p.LowHp), "Lowest Health", Icons.Get(Ico.Health), close ? Hurt : Heal);
+                t.Row(When(p.LowHpAt), "Time", Icons.Get(Ico.Depth), Gfx.Amber);
+                t.Row(Fmt.Time(below50), "Time Under Half Health", Icons.Get(Ico.Clock), Txt.Dim);
+                t.Row(Fmt.Time(below25), "Time Under a Quarter Health", Icons.Get(Ico.Clock), close ? Hurt : Txt.Dim);
+                c.Lines.Add(new Line("Time", When(p.LowHpAt)));
+                c.Lines.Add(new Line("Under Half Health", Fmt.Time(below50)));
+                c.Lines.Add(new Line("Under a Quarter", Fmt.Time(below25)));
             }
-            else c.Lines.Add(new Line("", "Never took damage"));
+            else { t.Row("", "Never took damage", null, Txt.Dim); c.Lines.Add(new Line("Never took damage")); }
+            t.Note = "The Health graph below shows your health over the whole run.";
             Cards(Panel(R(24, 70, 1060, 266), "Survival", from));
 
             tiles.Clear();
-            t = new TipData { Title = "Biggest Hit", Icon = Icons.Get(Ico.Crit), IconTint = Color.white };
+            t = new TipData { Title = "Biggest Hit", Sub = "The biggest single damage number of the run.", Icon = Icons.Get(Ico.Crit), IconTint = Color.white };
             c = Card(Ico.Crit, Color.white, "Biggest Hit", Fmt.Num(p.BigHit), t);
             if (p.BigHit > 0)
             {
-                string by = string.IsNullOrEmpty(p.BigHitBy) ? "Source unknown" : p.BigHitBy;
-                t.Sub = by + " at " + Fmt.Time(p.BigHitAt) + ".";
-                t.Row(Fmt.Num(p.BigHit), "damage in one hit", Icons.Get(Ico.Crit), Txt.Value);
-                t.Row("Depth " + (DepthAt(p.BigHitAt) + 1), "where it happened", Icons.Get(Ico.Depth), Gfx.Amber);
-                c.Lines.Add(new Line(by, null));
-                c.Lines.Add(new Line(Fmt.Time(p.BigHitAt), "in Depth " + (DepthAt(p.BigHitAt) + 1)));
+                string by = string.IsNullOrEmpty(p.BigHitBy) ? "Unknown Source" : p.BigHitBy;
+                t.Row(Fmt.Num(p.BigHit), "Damage", Icons.Get(Ico.Crit), Txt.Value);
+                t.Row(by, "Source", Icons.Get(Ico.Dps), Txt.Dim);
+                t.Row(When(p.BigHitAt), "Time", Icons.Get(Ico.Depth), Gfx.Amber);
+                c.Lines.Add(new Line("Source", by));
+                c.Lines.Add(new Line("Time", When(p.BigHitAt)));
             }
-            t.Note = "The biggest single damage number of the run, status ticks included.";
+            t.Note = "Status ticks count too.";
 
             t = new TipData { Title = "Overkill", Sub = "Damage past the health enemies had left.", Icon = Icons.Get(Ico.Crit), IconTint = Txt.Value };
-            t.Row(Fmt.Num(p.Overkill), "overkill damage", Icons.Get(Ico.Crit), Txt.Value);
-            if (run.Total > 0) t.Row(Fmt.Share(p.Overkill / run.Total), "of your Total Damage", Icons.Get(Ico.Dps), Txt.Dim);
+            t.Row(Fmt.Num(p.Overkill), "Overkill Damage", Icons.Get(Ico.Crit), Txt.Value);
+            if (run.Total > 0) t.Row(Fmt.Share(p.Overkill / run.Total), "Share of Total Damage", Icons.Get(Ico.Dps), Txt.Dim);
             t.Note = "Every killing blow that dealt more than the enemy's remaining health adds the extra here, as the game counts it.";
             c = Card(Ico.Crit, Txt.Value, "Overkill", Fmt.Num(p.Overkill), t);
-            c.Lines.Add(new Line("", "Damage past the killing blow"));
-            if (run.Total > 0) c.Lines.Add(new Line(Fmt.Share(p.Overkill / run.Total), "of your Total Damage"));
+            c.Lines.Add(new Line("Damage past the killing blow"));
+            if (run.Total > 0) c.Lines.Add(new Line("Share of Total Damage", Fmt.Share(p.Overkill / run.Total)));
 
             var fb = p.Bosses.Count > 0 ? p.Bosses[p.Bosses.Count - 1] : null;
             t = new TipData { Title = "Final Boss", Sub = "Time from your first hit on the boss to its death.", Icon = Icons.Get(Ico.Boss), IconTint = KindColor("boss"), Accent = KindColor("boss") };
             foreach (var b in p.Bosses)
-                t.Row(Fmt.Time(b.Length(D.Dur)), "Depth " + (b.Depth + 1) + " boss" + (b.End < 0 ? ", not killed" : ""), Icons.Get(Ico.Boss), b == fb ? KindColor("boss") : Txt.Dim);
+                t.Row(Fmt.Time(b.Length(D.Dur)) + (b.End < 0 ? ", not killed" : ""), "Depth " + (b.Depth + 1) + " Boss", Icons.Get(Ico.Boss), b == fb ? KindColor("boss") : Txt.Dim);
             t.Note = p.Bosses.Count == 0 ? "No boss spawned this dive." : "With more than one boss at once, the time runs until the last one dies.";
             c = Card(Ico.Boss, KindColor("boss"), "Final Boss", fb != null ? Fmt.Time(fb.Length(D.Dur)) : "None", t);
-            if (fb == null) c.Lines.Add(new Line("", "No boss this dive"));
+            if (fb == null) c.Lines.Add(new Line("No boss this dive"));
             else
             {
-                c.Lines.Add(new Line(Fmt.Time(fb.Start), "first hit"));
-                c.Lines.Add(fb.End >= 0 ? new Line(Fmt.Time(fb.End), "killed in Depth " + (fb.Depth + 1)) : new Line("", "Not killed"));
+                c.Lines.Add(new Line("First Hit", Fmt.Time(fb.Start)));
+                c.Lines.Add(fb.End >= 0 ? new Line("Killed", Fmt.Time(fb.End) + ", Depth " + (fb.Depth + 1)) : new Line("Not killed"));
             }
 
             t = new TipData { Title = "Lootbugs Killed", Icon = Icons.Get(Ico.Lootbug), IconTint = GoldTint, Accent = GoldTint };
@@ -1639,28 +1684,29 @@ namespace DamageTracker
             t.Row(Fmt.Num(p.Golden), "Golden Lootbugs", Icons.Get(Ico.Lootbug), GoldTint);
             t.Note = "Keep an eye out for Lootbugs! They are squishy and filled with Gold and Nitra.";
             c = Card(Ico.Lootbug, GoldTint, "Lootbugs Killed", Fmt.Num(p.Lootbugs), t);
-            c.Lines.Add(new Line(Fmt.Num(p.Lootbugs - p.Golden), "Lootbugs"));
-            c.Lines.Add(new Line(Fmt.Num(p.Golden), "Golden Lootbugs"));
+            c.Lines.Add(new Line("Lootbugs", Fmt.Num(p.Lootbugs - p.Golden)));
+            c.Lines.Add(new Line("Golden Lootbugs", Fmt.Num(p.Golden)));
 
             double blasts = 0;
             foreach (var src in run.Sources) if (src.Kind == Kind.Hazard && src.Name == "Exploders") blasts += src.Total;
             t = new TipData { Title = "Exploders Baited", Sub = "Exploders set off without taking damage.", Icon = Icons.Get(Ico.Blast), IconTint = Names.DamageColor[2], Accent = Names.DamageColor[2] };
-            t.Row(Fmt.Num(p.Baited), "went off without hurting you", Icons.Get(Ico.Blast), Names.DamageColor[2]);
-            t.Row(Fmt.Num(Math.Max(0, p.Exploded - p.Baited)), "caught you in the blast", Icons.Get(Ico.Hurt), Hurt);
-            if (blasts > 0) t.Row(Fmt.Num(blasts), "damage their blasts dealt to other enemies", Icons.Get(Ico.Dps), Txt.Value);
-            t.Note = "Exploders you killed before they went off do not count. Their blast damage to other enemies is the Exploders row on the Briefing page.";
+            t.Row(Fmt.Num(p.Exploded), "Went Off", Icons.Get(Ico.Blast), Txt.Dim);
+            t.Row(Fmt.Num(p.Baited), "Baited", Icons.Get(Ico.Blast), Names.DamageColor[2]);
+            t.Row(Fmt.Num(Math.Max(0, p.Exploded - p.Baited)), "Caught You in the Blast", Icons.Get(Ico.Hurt), Hurt);
+            if (blasts > 0) t.Row(Fmt.Num(blasts), "Blast Damage to Other Enemies", Icons.Get(Ico.Dps), Txt.Value);
+            t.Note = "Baited means it went off without hurting you. Exploders you killed before they went off do not count. Their blast damage to other enemies is the Exploders row on the Briefing page.";
             c = Card(Ico.Blast, Names.DamageColor[2], "Exploders Baited", Fmt.Num(p.Baited), t);
-            c.Lines.Add(new Line(Fmt.Num(p.Exploded), "went off"));
-            c.Lines.Add(new Line(Fmt.Num(Math.Max(0, p.Exploded - p.Baited)), "caught you in the blast"));
-            if (blasts > 0) c.Lines.Add(new Line(Fmt.Short(blasts), "blast damage to enemies"));
+            c.Lines.Add(new Line("Went Off", Fmt.Num(p.Exploded)));
+            c.Lines.Add(new Line("Caught You in the Blast", Fmt.Num(Math.Max(0, p.Exploded - p.Baited))));
+            if (blasts > 0) c.Lines.Add(new Line("Blast Damage to Enemies", Fmt.Short(blasts)));
 
             t = new TipData { Title = "Interest Earned", Sub = "Paid when you enter the Drop Pod.", Icon = Icons.Get(Ico.Gold), IconTint = GoldTint, Accent = GoldTint };
             t.Row(Fmt.Num(p.Gold), "Gold", Icons.Get(Ico.Gold), GoldTint);
             t.Row(Fmt.Num(p.Nitra), "Nitra", Icons.Get(Ico.Nitra), NitraTint);
             t.Note = "Only gear with an interest quirk pays this out.";
-            c = Card(Ico.Gold, GoldTint, "Interest Earned", Fmt.Num(p.Gold) + " Gold", t);
-            c.Lines.Add(new Line(Fmt.Num(p.Nitra), "Nitra"));
-            c.Lines.Add(new Line("", "Paid at the Drop Pod"));
+            c = Card(Ico.Gold, GoldTint, "Interest Earned", "Gold: " + Fmt.Num(p.Gold), t);
+            c.Lines.Add(new Line("Nitra", Fmt.Num(p.Nitra)));
+            c.Lines.Add(new Line("Paid at the Drop Pod"));
             Cards(Panel(R(24, 348, 1060, 264), "Highlights", null));
 
             TakenFrom(p);
@@ -1668,7 +1714,7 @@ namespace DamageTracker
         }
 
         // The cards in the style of the Depth cards on the Briefing page: three across, two rows. The amber title on top,
-        // the number under it at the left, and the lines beside the number on the right, value then label.
+        // the number under it at the left, and the lines beside the number on the right as "Label: value".
         private static void Cards(Rect area)
         {
             int n = tiles.Count;
@@ -1697,12 +1743,12 @@ namespace DamageTracker
                 float lw = tw - half - 8 * u, lh = 17f * u, ly = mid - tl.Lines.Count * lh / 2, right = x + tw;
                 foreach (var ln in tl.Lines)
                 {
-                    bool plain = string.IsNullOrEmpty(ln.Label), bare = string.IsNullOrEmpty(ln.Value);
-                    string label = plain ? "" : (bare ? ln.Label : " " + ln.Label);
-                    float ls = 13f, labW = plain ? 0f : Txt.Width(label, Txt.Body, Fs(ls)), valW = bare ? 0f : Txt.Width(ln.Value, Txt.Body, Fs(ls));
-                    if (labW + valW > lw) { ls = Mathf.Max(10f, ls * lw / (labW + valW)); labW = plain ? 0f : Txt.Width(label, Txt.Body, Fs(ls)); valW = bare ? 0f : Txt.Width(ln.Value, Txt.Body, Fs(ls)); }
-                    if (!plain) T(new Rect(right - labW - 2, ly, labW + 2, lh), label, ls, Txt.Dim, TextAnchor.MiddleRight);
-                    if (!bare) T(new Rect(right - labW - valW - 2, ly, valW + 2, lh), ln.Value, ls, plain ? Txt.Main : Txt.Value, TextAnchor.MiddleRight);
+                    bool plain = string.IsNullOrEmpty(ln.Value);
+                    string label = plain ? ln.Label : ln.Label + ": ";
+                    float ls = 13f, labW = Txt.Width(label, Txt.Body, Fs(ls)), valW = plain ? 0f : Txt.Width(ln.Value, Txt.Body, Fs(ls));
+                    if (labW + valW > lw) { ls = Mathf.Max(10f, ls * lw / (labW + valW)); labW = Txt.Width(label, Txt.Body, Fs(ls)); valW = plain ? 0f : Txt.Width(ln.Value, Txt.Body, Fs(ls)); }
+                    if (!plain) T(new Rect(right - valW - 2, ly, valW + 2, lh), ln.Value, ls, Txt.Value, TextAnchor.MiddleRight);
+                    T(new Rect(right - valW - labW - 2, ly, labW + 2, lh), label, ls, Txt.Dim, TextAnchor.MiddleRight);
                     ly += lh;
                 }
                 if (hot && tl.Tip != null) ShowTip(tl.Tip, r);
@@ -1730,13 +1776,14 @@ namespace DamageTracker
                 T(new Rect(r.xMax - 56 * u, r.y, 48 * u, r.height), Fmt.Share(kv.Value / p.Taken), 13, Txt.Dim, TextAnchor.MiddleRight);
                 if (hot)
                 {
-                    var t = new TipData { Title = kv.Key, Sub = Fmt.Share(kv.Value / p.Taken) + " of your damage taken.", Icon = Icons.Get(Ico.Hurt), IconTint = Hurt, Accent = Hurt };
-                    t.Row(Fmt.Num(kv.Value), "health lost to them", Icons.Get(Ico.Hurt), Hurt);
+                    var t = new TipData { Title = kv.Key, Icon = Icons.Get(Ico.Hurt), IconTint = Hurt, Accent = Hurt };
+                    t.Row(Fmt.Num(kv.Value), "Health Lost", Icons.Get(Ico.Hurt), Hurt);
+                    t.Row(Fmt.Share(kv.Value / p.Taken), "Share of Damage Taken", Icons.Get(Ico.Hurt), Txt.Dim);
                     ShowTip(t, r);
                 }
                 y += 39;
             }
-            if (list.Count > 12) T(R(1108, y + 2, 460, 16), (list.Count - 12) + " more not shown", 11, Txt.Faint, TextAnchor.MiddleRight);
+            if (list.Count > 12) T(R(1108, y + 2, 460, 16), "Not Shown: " + (list.Count - 12), 11, Txt.Faint, TextAnchor.MiddleRight);
         }
 
         // Health over the run, with the depths behind it and a line at a quarter health.
@@ -1793,7 +1840,7 @@ namespace DamageTracker
                 float hp = run.Samples[k].Hp;
                 Gfx.Fill(new Rect(xOf(D.T[k]), plot.y, 1, plot.height), new Color(1f, 1f, 1f, 0.35f));
                 var t = new TipData { Title = Fmt.Time(D.T[k]), Sub = "Depth " + (run.Samples[k].Depth + 1), Icon = Icons.Get(Ico.Health), IconTint = Heal };
-                if (hp >= 0) t.Row(Fmt.Share(hp), "health", Icons.Get(Ico.Health), hp < 0.25f ? Hurt : Heal);
+                if (hp >= 0) t.Row(Fmt.Share(hp), "Health", Icons.Get(Ico.Health), hp < 0.25f ? Hurt : Heal);
                 else t.Row("", "No reading here", null, Txt.Dim);
                 ShowTip(t, new Rect(mouse.x, plot.y + 20 * u, 1, 1));
             }
@@ -1828,10 +1875,11 @@ namespace DamageTracker
                 T(new Rect(x + 18 * u, y, w * 0.5f, 18 * u), sg.Name, 13, Gfx.Amber, TextAnchor.MiddleLeft, Txt.Head);
                 if (cw > 150) T(new Rect(x + w * 0.4f, y, w * 0.6f, 18 * u), sg.Time, 11, Txt.Faint, TextAnchor.MiddleRight);
                 y += 24 * u;
-                float dw = Txt.Width(sg.DpsText, Txt.Head, Fs(26));
-                T(new Rect(x, y, dw + 4, 32 * u), sg.DpsText, 26, Color.white, TextAnchor.MiddleLeft, Txt.Head);
-                T(new Rect(x + dw + 6 * u, y + 6 * u, 40 * u, 24 * u), "DPS", 12, Txt.Dim);
-                if (cw > 170) T(new Rect(x + w * 0.45f, y + 6 * u, w * 0.55f, 24 * u), sg.Share, 12, Txt.Value, TextAnchor.MiddleRight);
+                // "DPS:" in front of the number, the way the game's end screen labels its totals
+                float kw = Txt.Width("DPS:", Txt.Body, Fs(12)), dw = Txt.Width(sg.DpsText, Txt.Head, Fs(26));
+                T(new Rect(x, y + 6 * u, kw + 4, 24 * u), "DPS:", 12, Txt.Dim);
+                T(new Rect(x + kw + 5 * u, y, dw + 4, 32 * u), sg.DpsText, 26, Color.white, TextAnchor.MiddleLeft, Txt.Head);
+                if (cw > 170) T(new Rect(x + w * 0.45f, y + 6 * u, w * 0.55f, 24 * u), "Share: " + sg.Share, 12, Txt.Value, TextAnchor.MiddleRight);
                 y += 38 * u;
                 // damage type mix, a thin bar with gaps
                 double sum = 0;
@@ -1921,7 +1969,7 @@ namespace DamageTracker
                 bool hot = Hot(hr);
                 Gfx.Fill(hr, hot ? C(0x2A2110) : (j % 2 == 1 ? C(0x132024) : RowBg));
                 Gfx.Fill(new Rect(hr.x, hr.y, hr.width, 2 * u), A(Gfx.Amber, hot ? 1f : 0.45f));
-                string label = hr.width > 140 * u ? sg.Name + "  ·  " + sg.DpsText + " DPS" : hr.width > 60 * u ? sg.Name : (sg.Depth + 1).ToString();
+                string label = hr.width > 140 * u ? sg.Name + "  ·  DPS: " + sg.DpsText : hr.width > 60 * u ? sg.Name : (sg.Depth + 1).ToString();
                 if (hr.width > 24 * u)
                 {
                     Icons.Draw(new Rect(hr.x + 6 * u, hr.y + 6 * u, 11 * u, 11 * u), Ico.Depth, Gfx.Amber);
@@ -1951,7 +1999,7 @@ namespace DamageTracker
             Icons.Draw(R(36, 248, 14, 14), Ico.Threat, Threat);
             T(R(56, 242, 280, 26), "Threat", 13, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
             ThreatSteps(R(LX, 243, LW, 24), i0, i1, xOf, 0.7f);
-            T(R(VX, 242, 104, 26), hk >= 0 ? "Threat " + run.Samples[hk].Threat : "Max " + run.MaxThreat, 13, Txt.Value, TextAnchor.MiddleRight);
+            T(R(VX, 242, 104, 26), hk >= 0 ? "Threat: " + run.Samples[hk].Threat : "Max Threat: " + run.MaxThreat, 13, Txt.Value, TextAnchor.MiddleRight);
 
             // source lanes
             int visible = 10;
@@ -2005,7 +2053,7 @@ namespace DamageTracker
                     Gfx.Disc(new Vector2(px, py), 3.5f * u, A(col, al));
                     if (hk < 0 && !dim)
                     {
-                        string pl = "Peak " + LaneText(LaneValue(i, pk));
+                        string pl = "Peak: " + LaneText(LaneValue(i, pk));
                         T(new Rect(Mathf.Min(px + 8 * u, lane.xMax - 70 * u), Mathf.Max(lane.y, py - 18 * u), 80 * u, 14 * u), pl, 11, Txt.Dim);
                     }
                 }
@@ -2018,7 +2066,7 @@ namespace DamageTracker
                 string val = hk >= 0 ? LaneText(LaneValue(i, hk)) : Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0);
                 T(R(VX, y, 104, 48), val, 14, hk >= 0 ? Color.white : Txt.Value, TextAnchor.MiddleRight, hk >= 0 ? Txt.Head : Txt.Body);
             }
-            if (D.Order.Length > visible) T(R(36, 753, 300, 13), (laneTop + 1) + " to " + Mathf.Min(D.Order.Length, laneTop + visible) + " of " + D.Order.Length + ", mouse wheel over the names scrolls", 11, Txt.Faint);
+            if (D.Order.Length > visible) T(R(36, 753, 300, 13), "Showing " + (laneTop + 1) + " to " + Mathf.Min(D.Order.Length, laneTop + visible) + " of " + D.Order.Length + ", mouse wheel over the names scrolls", 11, Txt.Faint);
 
             // all sources, stacked by damage type
             T(R(36, 770, 300, 20), "All Sources by Type", 14, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
@@ -2059,8 +2107,8 @@ namespace DamageTracker
                     for (int q = 0; q < n; q++) bufB[q] = bufA[q];
                 }
             }
-            T(R(VX, 760, 104, 40), hk >= 0 ? Fmt.Short(D.DpsAll[hk]) : Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0), 14, hk >= 0 ? Color.white : Txt.Value, TextAnchor.MiddleRight, Txt.Head);
-            T(R(VX, 794, 104, 20), hk >= 0 ? "DPS Now" : "Average DPS", 11, Txt.Faint, TextAnchor.MiddleRight);
+            T(R(VX, 762, 104, 18), hk >= 0 ? "DPS Now:" : "Average DPS:", 11, Txt.Faint, TextAnchor.MiddleRight);
+            T(R(VX, 780, 104, 30), hk >= 0 ? Fmt.Short(D.DpsAll[hk]) : Fmt.Num(run.Duration > 0 ? run.Total / run.Duration : 0), 14, hk >= 0 ? Color.white : Txt.Value, TextAnchor.MiddleRight, Txt.Head);
 
             // crosshair through every lane
             if (hk >= 0)
@@ -2118,7 +2166,7 @@ namespace DamageTracker
                 }
                 if (hot) ShowTip(ClusterTip(cl), r);
             }
-            T(new Rect(ox + VX * u, track.y, 104 * u, track.height), total + (name == "Loadout" ? " picks" : name == "Level Ups" ? " levels" : " events"), 12, Txt.Faint, TextAnchor.MiddleRight);
+            T(new Rect(ox + VX * u, track.y, 104 * u, track.height), (name == "Loadout" ? "Picks: " : name == "Level Ups" ? "Level Ups: " : "Events: ") + total, 12, Txt.Faint, TextAnchor.MiddleRight);
         }
     }
 }

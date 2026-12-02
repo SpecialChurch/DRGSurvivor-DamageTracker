@@ -693,14 +693,15 @@ namespace DamageTracker
         }
     }
 
-    // Tooltip box: icon, title and subtitle on a header strip, rows with the value first, and an optional note. The box is
-    // as wide as its longest line needs, within limits. A label that still does not fit wraps beside its value, or under
-    // it when the value leaves too little room, and its row grows to match.
+    // Tooltip box: icon, title and subtitle on a header strip, rows as "Label: value", and an optional note. The labels are
+    // in the dim color and the values line up in one column after the widest label. A row with only a label, or only a
+    // value, is that text alone. The box is as wide as its longest line needs, within limits. A label or value that still
+    // does not fit wraps inside its column, and its row grows to match.
     internal static class TipBox
     {
         private const int MaxRows = 64;
-        private static readonly float[] RowH = new float[MaxRows], ValW = new float[MaxRows];
-        private static readonly bool[] Wrap = new bool[MaxRows], Below = new bool[MaxRows];
+        private static readonly float[] RowH = new float[MaxRows], LabW = new float[MaxRows], ValW = new float[MaxRows];
+        private static readonly string[] LabText = new string[MaxRows];
 
         public static void Draw(TipData t, Rect anchor, Rect bounds, float u)
         {
@@ -711,29 +712,37 @@ namespace DamageTracker
             int n = Mathf.Min(t.Rows.Count, MaxRows);
 
             float titleW = Txt.Width(t.Title, Txt.Head, fsHead), subW = t.Sub != null ? Txt.Width(t.Sub, Txt.Body, fsSmall) : 0f;
-            float w = Mathf.Max(titleW, subW) + iconW + pad * 2;
+            float w = Mathf.Max(titleW, subW) + iconW + pad * 2, col = 0f;
             for (int i = 0; i < n; i++)
             {
                 var row = t.Rows[i];
-                ValW[i] = Txt.Width(row.Value, Txt.Body, fs) + gap;
-                w = Mathf.Max(w, pad * 2 + kw + gap + ValW[i] + Txt.Width(row.Label, Txt.Body, fs) + 2f * u);
+                bool hasL = !string.IsNullOrEmpty(row.Label), hasV = !string.IsNullOrEmpty(row.Value);
+                LabText[i] = hasL && hasV ? row.Label + ":" : (hasL ? row.Label : null);
+                LabW[i] = LabText[i] != null ? Txt.Width(LabText[i], Txt.Body, fs) : 0f;
+                ValW[i] = hasV ? Txt.Width(row.Value, Txt.Body, fs) : 0f;
+                if (hasL && hasV) col = Mathf.Max(col, LabW[i]);
+            }
+            for (int i = 0; i < n; i++)
+            {
+                bool both = LabW[i] > 0 && ValW[i] > 0;
+                w = Mathf.Max(w, pad * 2 + kw + gap + (both ? col + gap + ValW[i] : LabW[i] + ValW[i]) + 2f * u);
             }
             w = Mathf.Clamp(w, 260f * u, Mathf.Max(200f * u, Mathf.Min(420f * u, bounds.width - 8f)));
 
-            float lineH = fs * 1.25f, h = head + 8f * u;
+            float lineH = fs * 1.25f, h = head + 8f * u, inner = w - pad * 2 - kw - gap;
+            col = Mathf.Min(col, inner * 0.62f);
+            float valCol = inner - col - gap;
             for (int i = 0; i < n; i++)
             {
-                var row = t.Rows[i];
-                Wrap[i] = Below[i] = false;
-                RowH[i] = rh;
-                float avail = w - pad * 2 - kw - gap - ValW[i];
-                if (!string.IsNullOrEmpty(row.Label) && Txt.Width(row.Label, Txt.Body, fs) > avail)
+                bool both = LabW[i] > 0 && ValW[i] > 0;
+                float lh = rh, vh = rh;
+                if (both)
                 {
-                    Wrap[i] = true;
-                    if (avail < 110f * u) { Below[i] = true; avail = w - pad * 2 - kw - gap; }
-                    float lh = Txt.Height(row.Label, fs, avail);
-                    RowH[i] = Below[i] ? rh + lh : Mathf.Max(rh, lh + (rh - lineH));
+                    if (LabW[i] > col) lh = Txt.Height(LabText[i], fs, col) + (rh - lineH);
+                    if (ValW[i] > valCol) vh = Txt.Height(t.Rows[i].Value, fs, valCol) + (rh - lineH);
                 }
+                else if (LabW[i] + ValW[i] > inner) lh = Txt.Height(LabText[i] ?? t.Rows[i].Value, fs, inner) + (rh - lineH);
+                RowH[i] = Mathf.Max(rh, Mathf.Max(lh, vh));
                 h += RowH[i];
             }
             float noteH = t.Note != null ? Txt.Height(t.Note, fsSmall, w - pad * 2) + 12f * u : 0f;
@@ -772,10 +781,14 @@ namespace DamageTracker
                 }
                 else if (row.Icon != null) Icons.Draw(new Rect(lx, yy + (rh - 14f * u) / 2, 14f * u, 14f * u), row.Icon, row.Tint, false);
                 lx += kw + gap;
-                Txt.Draw(new Rect(lx, yy, ValW[i], rh), row.Value, Txt.Body, fs, Color.white);
-                if (!Wrap[i]) Txt.Draw(new Rect(lx + ValW[i], yy, r.xMax - lx - ValW[i] - pad, rh), row.Label, Txt.Body, fs, Txt.Dim);
-                else if (Below[i]) Txt.Wrapped(new Rect(lx, yy + rh, r.xMax - lx - pad, RowH[i] - rh), row.Label, fs, Txt.Dim);
-                else Txt.Wrapped(new Rect(lx + ValW[i], yy + (rh - lineH) / 2, r.xMax - lx - ValW[i] - pad, RowH[i]), row.Label, fs, Txt.Dim);
+                bool both = LabW[i] > 0 && ValW[i] > 0;
+                if (both)
+                {
+                    Cell(new Rect(lx, yy, col, RowH[i]), LabText[i], LabW[i], fs, Txt.Dim, rh, lineH);
+                    Cell(new Rect(lx + col + gap, yy, valCol, RowH[i]), row.Value, ValW[i], fs, Color.white, rh, lineH);
+                }
+                else if (LabText[i] != null) Cell(new Rect(lx, yy, inner, RowH[i]), LabText[i], LabW[i], fs, Txt.Dim, rh, lineH);
+                else Cell(new Rect(lx, yy, inner, RowH[i]), row.Value, ValW[i], fs, Color.white, rh, lineH);
                 yy += RowH[i];
             }
             if (t.Note != null)
@@ -783,6 +796,13 @@ namespace DamageTracker
                 Gfx.Fill(new Rect(r.x + pad, yy + 4f * u, w - pad * 2, 1f), new Color(1f, 1f, 1f, 0.08f));
                 Txt.Wrapped(new Rect(r.x + pad, yy + 9f * u, w - pad * 2, noteH), t.Note, fsSmall, Txt.Dim);
             }
+        }
+
+        // One line when it fits, wrapped from the top of the row when it does not.
+        private static void Cell(Rect r, string text, float width, int fs, Color c, float rh, float lineH)
+        {
+            if (width <= r.width) Txt.Draw(new Rect(r.x, r.y, r.width, rh), text, Txt.Body, fs, c);
+            else Txt.Wrapped(new Rect(r.x, r.y + (rh - lineH) / 2, r.width, r.height), text, fs, c);
         }
 
         private static int Fit(float width, float room, int size) => width > room && width > 0 ? Mathf.Max(8, Mathf.FloorToInt(size * room / width)) : size;

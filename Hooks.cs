@@ -441,6 +441,22 @@ namespace DamageTracker
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerCoreRunEnd")]
         private static class RunEnd { private static void Postfix(ECoreRunEndCondition __0) => Tracker.RunEnded(__0); }
 
+        // The outro and the end screen each get the end condition too, and the end screen decides between its win and fail
+        // titles itself (isWin). A run where the game reported a win at the run's end but the end screen said Mission
+        // Failed is the reason these are read as well; the end screen's own call is what the review shows.
+        [HarmonyPatch(typeof(CoreGameEvents), "TriggerCoreRunOutro")]
+        private static class RunOutro { private static void Postfix(ECoreRunEndCondition __0) => Tracker.RunOutro(__0); }
+
+        [HarmonyPatch(typeof(DRS.UI.UIEndScreen), "Setup")]
+        private static class EndScreen
+        {
+            private static void Postfix(DRS.UI.UIEndScreen __instance, ECoreRunEndCondition __0)
+            {
+                if (!Real.Is<DRS.UI.UIEndScreen>(__instance)) return;
+                try { Tracker.EndScreenShown(__0, __instance.isWin); } catch (Exception e) { Tracker.LogOnce("endscreen", "Could not read the end screen: " + e.Message); }
+            }
+        }
+
         [HarmonyPatch(typeof(Player), "Heal")]
         private static class PlayerHeal
         {

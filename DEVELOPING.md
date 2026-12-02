@@ -128,9 +128,12 @@ The review's third page. All of it is in the run file under `ps`, and runs from 
 - **Lootbugs:** every `Enemy.Die` of the game's `LOOTBUG` and `LOOTBUG_GOLDEN` kill families.
 - **Overkill:** the `playerOverkillDamage` the game hands `Enemy.Die`, added up.
 - **Final boss:** `TriggerStageBossSpawned` hands over a `StageBossSpawnArgs` whose `Bosses` list holds every boss of that spawn (the Dreadnought Twins come as two). The fight runs from the first hit on any of them, since the spawn comes the moment the Depth starts, to the last of them dying in `Enemy.Die`, and the last fight of the run is the final boss. Up to 0.5.12 the spawn was read as a single enemy, which it never is, so no fight was ever recorded.
-- **Run result:** the end condition the game passes `TriggerCoreRunEnd` (win, died, missed the drop pod, abandoned), shown in the review header and kept in the run file as `res`.
+- **Run result:** the end condition the game passes `TriggerCoreRunEnd` (win, died, missed the drop pod, abandoned), shown in the review header and kept in the run file as `res`. `TriggerCoreRunOutro` and the end screen (`DRS.UI.UIEndScreen.Setup`, with its own `isWin`) are read too, and the end screen's call wins: a Brood Harvest run in 0.5.13 testing reported a win at the run's end while the player says the mission failed. A fail is never overwritten by a later win from `TriggerCoreRunEnd`. The debug log shows all three (`Run outro:`, `Run ended:`, `End screen:`).
 - **Exploders baited:** an exploder going off (see Exploders below) with no exploder blast taking health off the player within 0.75 seconds either side. Ones that do hurt the player pair off one for one.
 - **Interest:** the wallet's gold and nitra just before and after `QHandlerCurrencyInterest.OnDropPodEnter`, the only interest payout in the game.
+
+## Text Style
+All text in the mod uses the game's own names and terms (B0b-33, Multi Crit, Critical Hit, Threat, Depth). A data point is written "Label: value", with the label in Title Case: tooltip rows, the Dive Stats card lines and labels in the review all follow it. `TipData.Row(value, label)` keeps that argument order, and `TipBox` draws the label first, with the values lined up after the widest label. The value only comes first where the game writes it that way. Findings stay as sentences, since each one is a statement about the run.
 
 ## How It Works
 The game's interop assembly is just stubs, so its logic cannot be read. The mod puts Harmony patches on a small set of methods and reads the game's own counters.
