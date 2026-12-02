@@ -7,6 +7,5 @@ package/
 build-log.txt
 build/
 publish.toml
-screenshots/
 package.ps1
 package.bat
