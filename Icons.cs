@@ -1,7 +1,7 @@
 // Authors: Turtle-12 & SlyVitality
 // Icons. Every icon is one of the game's own sprites, found by its exact name among the sprites the game has loaded.
-// Where the game has no icon for the exact thing, the closest game icon stands in: the Gold Sniffer icon for Lootbugs,
-// the Knockback icon for Stun and the Cryo zone icon for Freeze. Each slot also has a drawn fallback in the same style
+// Where the game has no icon for the exact thing, a game icon that fits stands in: the swarm skulls for Lootbugs, the
+// Impact icon for Stun and the Add Cryo icon for Freeze. Each slot also has a drawn fallback in the same style
 // (bold rounded silhouette, light top, slightly darker bottom), shown only until the game's sprite turns up.
 //
 // Game sprites are never drawn from the game's own textures: the game unloads those between scenes and drawing a dead
@@ -44,14 +44,14 @@ namespace DamageTracker
         {
             new[] { "Icon_KineticDamage", "Icon_KinecticDamage" }, new[] { "Icon_DamageType_Cryo" }, new[] { "Icon_DamageType_Fire" },
             new[] { "Icon_DamageType_Acid" }, new[] { "Icon_PlasmaDamage" }, new[] { "Icon_DamageType_Electrical" },
-            new[] { "Icon_Knockback" }, new[] { "Icon_ZoneCryo" }, new[] { "Icon_MiningSpeed" }, new[] { "Icon_EliteBoss", "Icon_HB_Boss" },
+            new[] { "Icon_Impact-vs-Potency" }, new[] { "Icon_AddCryo" }, new[] { "Icon_MiningSpeed" }, new[] { "Icon_EliteBoss", "Icon_HB_Boss" },
             new[] { "_Icon-gold_MissionGoal", "Icon_Check-Large" }, new[] { "Icon_Star-Large" }, new[] { "icon-gold_DropPod", "ActZone_Icon_DropPod" },
             new[] { "Icon_Gear_Weaponmod", "Icon-Modifier_Weapons" }, new[] { "Icon-Modifier_Artifacts" }, new[] { "Icon-Modifier_Overclocks" },
             new[] { "Icon_XPGain" }, new[] { "Icon_Alert" }, new[] { "Icon-Toggle_Shuffle" }, new[] { "Icon_CritChance" }, new[] { "Icon_CritDamage" },
             new[] { "Icon_DMGlifetime", "Icon_Duration" }, new[] { "Icon_8-directions" }, new[] { "Icon_FireRate" },
             new[] { "Icon_PickaxeExtender", "Icon_MeleeWeapon" }, new[] { "Icon_Duration" },
             new[] { "Icon_Damage" }, new[] { "Icon_HP" }, new[] { "Icon_HPRegen" }, new[] { "Icon_Armor" }, new[] { "Icon_Dodge" },
-            new[] { "Icon_Gold_Grey" }, new[] { "Icon_Nitra_Grey" }, new[] { "Icon_Padlock-Large", "LockIcon" }, new[] { "Icon_ExplosiveDamage" }, new[] { "Icon_GoldSniffer" }
+            new[] { "Icon_Gold_Grey" }, new[] { "Icon_Nitra_Grey" }, new[] { "Icon_Padlock-Large", "LockIcon" }, new[] { "Icon_ExplosiveDamage" }, new[] { "Icon_Swarm" }
         };
         private static readonly string[] DecoNames = { "Gradient_HUD", "Bracket_HazardStripes" };
 

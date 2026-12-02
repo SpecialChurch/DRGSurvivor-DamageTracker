@@ -184,7 +184,7 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 - Slow counts every hit that applies it, enemies already slowed included. Counting only enemies newly slowed may be worth doing later.
 - New in 0.5.13 and not checked in play yet: everything on the Dive Stats page, the run result, the shop HUD, dragging and the lock.
 - Default settings that change after release are moved over once for players still on the old default (`MoveOffOldDefaults` in `Settings.cs`, tracked in `turtle12.drgsurvivor.damagetracker.state.cfg`). 0.5.13 moved MinPercent from 0.5 to 0.
-- Icons are matched by sprite name. Any the game has not loaded yet show the mod's drawn version until it has. Where the game has no icon for the exact thing, the closest game icon stands in: `Icon_GoldSniffer` for Lootbugs, `Icon_Knockback` for Stun and `Icon_ZoneCryo` for Freeze.
+- Icons are matched by sprite name. Any the game has not loaded yet show the mod's drawn version until it has. Where the game has no icon for the exact thing, a game icon that fits stands in: `Icon_Swarm` for Lootbugs, `Icon_Impact-vs-Potency` for Stun and `Icon_AddCryo` for Freeze.
 
 ## Contributing
 Branch and open a PR. Make sure `dotnet build -c Release` builds clean first, and leave the version bump to the release. Nothing that allocates or logs per frame.
