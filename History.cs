@@ -102,6 +102,8 @@ namespace DamageTracker
                 if (i > 0) sb.Append(',');
                 sb.Append("{\"t\":").Append(s.T.ToString("0.0", Inv)).Append(",\"dp\":").Append(s.Depth).Append(",\"th\":").Append(s.Threat);
                 if (s.Hp >= 0) sb.Append(",\"hp\":").Append(s.Hp.ToString("0.###", Inv));
+                if (s.Gold >= 0) sb.Append(",\"g\":").Append(s.Gold);
+                if (s.Nitra >= 0) sb.Append(",\"n\":").Append(s.Nitra);
                 sb.Append(",\"c\":"); Arr(sb, s.Cum); sb.Append(",\"s\":"); Arr(sb, s.Stat); sb.Append('}');
             }
             sb.Append("],\"events\":[");
@@ -231,6 +233,8 @@ namespace DamageTracker
                 };
                 Fill(c, smp.Cum);
                 if (s.TryGetProperty("hp", out var hp)) smp.Hp = (float)hp.GetDouble();
+                if (s.TryGetProperty("g", out var g)) smp.Gold = g.GetInt32();
+                if (s.TryGetProperty("n", out var ni)) smp.Nitra = ni.GetInt32();
                 Fill(s.GetProperty("s"), smp.Stat);
                 r.Samples.Add(smp);
             }

@@ -1147,13 +1147,20 @@ namespace DamageTracker
                 ShowTip(ht, heroArea);
             }
 
-            // Chips as wide as their text needs, with what is left shared out, so a long average never gets cut off.
+            // Chips as wide as their text needs, with what is left shared out. When the four do not fit at full size, the text
+            // gets smaller until they do. Up to 0.5.13 the chips were squeezed instead and long text ran past their edges.
             string[] text = { "Avg DPS: " + Fmt.Num(run.Duration > 0 ? D.Total / run.Duration : 0), Fmt.Time(D.Dur), "Max Threat: " + run.MaxThreat, run.Rolls > 0 ? "Crit Rate: " + Fmt.Share(run.Crits / (double)run.Rolls) : "No Crit Rolls" };
             Ico[] ic = { Ico.Dps, Ico.Clock, Ico.Threat, Ico.Crit };
             Color[] tint = { Txt.Value, Txt.Dim, Threat, Color.white };
-            float avail = 428f - 18f, sum = 0f, cx = 38f;
+            float avail = 428f - 18f, sum = 0f, cx = 38f, fs = 13f;
             var need = new float[4];
-            for (int j = 0; j < 4; j++) { need[j] = Txt.Width(text[j], Txt.Head, Fs(13)) / u + 36f; sum += need[j]; }
+            for (int pass = 0; pass < 3; pass++)
+            {
+                sum = 0f;
+                for (int j = 0; j < 4; j++) { need[j] = Txt.Width(text[j], Txt.Head, Fs(fs)) / u + 36f; sum += need[j]; }
+                if (sum <= avail || fs <= 9f) break;
+                fs = Mathf.Max(9f, fs * (avail - 4 * 36f) / (sum - 4 * 36f) - 0.5f);
+            }
             for (int j = 0; j < 4; j++)
             {
                 float cw = sum <= avail ? need[j] + (avail - sum) / 4f : need[j] * avail / sum;
@@ -1163,7 +1170,7 @@ namespace DamageTracker
                 Gfx.Fill(r, hot ? RowHot : C(0x111C1F));
                 Gfx.Rim(r, new Color(1f, 1f, 1f, hot ? 0.18f : 0.06f), 1f);
                 Icons.Draw(new Rect(r.x + 7 * u, r.y + 7 * u, 16 * u, 16 * u), ic[j], tint[j]);
-                T(new Rect(r.x + 28 * u, r.y, r.width - 30 * u, r.height), text[j], 13, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
+                T(new Rect(r.x + 28 * u, r.y, r.width - 30 * u, r.height), text[j], fs, Txt.Main, TextAnchor.MiddleLeft, Txt.Head);
                 if (hot) ShowTip(KpiTip(j), r);
             }
         }
@@ -1862,6 +1869,7 @@ namespace DamageTracker
 
             TakenFrom(p);
             HealthGraph(p);
+            WalletGraph();
         }
 
         // The cards in the style of the Depth cards on the Briefing page: three across, two rows. The amber title on top,
@@ -1941,8 +1949,8 @@ namespace DamageTracker
         private static void HealthGraph(RunStats p)
         {
             var run = D.Run;
-            var c = Panel(R(24, 624, 1552, 262), "Health", "Hover the graph for the exact value");
-            var plot = R(92, 668, 1460, 168);
+            var c = Panel(R(24, 624, 1000, 262), "Health", "Hover the graph for the exact value");
+            var plot = R(92, 668, 912, 168);
             int n = 0;
             for (int k = 0; k < D.K; k++) if (run.Samples[k].Hp >= 0) n++;
             if (n < 2) { T(R(44, 670, 1000, 30), "No health readings in this run.", 14, Txt.Dim); return; }
@@ -1982,7 +1990,7 @@ namespace DamageTracker
                 Gfx.Disc(lo, 5f * u, PanelBg);
                 Gfx.Disc(lo, 3.5f * u, Hurt);
             }
-            AxisTicksFull(R(92, 842, 1460, 16), xOf);
+            AxisTicksFull(R(92, 842, 912, 16), xOf);
 
             if (Hot(plot))
             {
@@ -1995,6 +2003,100 @@ namespace DamageTracker
                 else t.Row("", "No reading here", null, Txt.Dim);
                 ShowTip(t, new Rect(mouse.x, plot.y + 20 * u, 1, 1));
             }
+        }
+
+        // Gold and Nitra in the wallet over the run, read with the rest of the timeline. Each has its own small graph and
+        // scale, since Gold runs far higher than Nitra. Spending happens in the shop between Depths, where the timeline
+        // stops, so a drop at a Depth line is what the shop took.
+        private static void WalletGraph()
+        {
+            var run = D.Run;
+            Panel(R(1036, 624, 540, 262), "Gold and Nitra", "Hover the graph for the exact value");
+            int n = 0, gMax = 0, nMax = 0;
+            double gIn = 0, gOut = 0, nIn = 0, nOut = 0;
+            Sample last = null;
+            for (int k = 0; k < D.K; k++)
+            {
+                var sm = run.Samples[k];
+                if (sm.Gold < 0) continue;
+                n++;
+                gMax = Mathf.Max(gMax, sm.Gold);
+                nMax = Mathf.Max(nMax, sm.Nitra);
+                if (last != null)
+                {
+                    int dg = sm.Gold - last.Gold, dn = sm.Nitra - last.Nitra;
+                    if (dg > 0) gIn += dg; else gOut -= dg;
+                    if (dn > 0) nIn += dn; else nOut -= dn;
+                }
+                last = sm;
+            }
+            if (n < 2)
+            {
+                T(R(1056, 668, 500, 20), "No Gold or Nitra readings in this run.", 14, Txt.Dim);
+                T(R(1056, 690, 500, 20), "Runs saved before 0.5.14 do not have them.", 13, Txt.Faint);
+                return;
+            }
+            var gp = R(1100, 668, 460, 66);
+            var np = R(1100, 762, 460, 66);
+            Func<float, float> xOf = tt => gp.x + gp.width * tt / D.Dur;
+            for (int j = 0; j < D.Stages.Count; j++)
+            {
+                var sg = D.Stages[j];
+                float xa = xOf(sg.T0), xb = xOf(sg.T1);
+                if (j % 2 == 1) Gfx.Fill(new Rect(xa, gp.y, xb - xa, np.yMax - gp.y), new Color(1f, 1f, 1f, 0.028f));
+                if (j > 0) Gfx.Fill(new Rect(xa, gp.y, 1, np.yMax - gp.y), A(Gfx.Amber, 0.28f));
+            }
+            double gTop = Nice(Math.Max(1, gMax)), nTop = Nice(Math.Max(1, nMax));
+            MiniGraph(gp, true, gTop, GoldTint, "Gold", xOf);
+            MiniGraph(np, false, nTop, NitraTint, "Nitra", xOf);
+            AxisTicksFull(R(1100, 842, 460, 16), xOf);
+
+            var area = new Rect(gp.x, gp.y, gp.width, np.yMax - gp.y);
+            if (Hot(area))
+            {
+                float tt = Mathf.Clamp((mouse.x - gp.x) / gp.width * D.Dur, 0, D.Dur);
+                int k = NearestK(tt);
+                var sm = run.Samples[k];
+                Gfx.Fill(new Rect(xOf(D.T[k]), area.y, 1, area.height), new Color(1f, 1f, 1f, 0.35f));
+                var t = new TipData { Title = Fmt.Time(D.T[k]), Sub = "Depth " + (sm.Depth + 1), Icon = Icons.Get(Ico.Gold), IconTint = GoldTint, Accent = GoldTint };
+                if (sm.Gold >= 0)
+                {
+                    t.Row(Fmt.Full(sm.Gold), "Gold", Icons.Get(Ico.Gold), GoldTint);
+                    t.Row(Fmt.Full(sm.Nitra), "Nitra", Icons.Get(Ico.Nitra), NitraTint);
+                }
+                else t.Row("", "No reading here", null, Txt.Dim);
+                t.Row(Fmt.Full(gIn), "Gold Collected in the Run", Icons.Get(Ico.Gold), Txt.Dim);
+                t.Row(Fmt.Full(gOut), "Gold Spent in the Run", Icons.Get(Ico.Gold), Txt.Dim);
+                t.Row(Fmt.Full(nIn), "Nitra Collected in the Run", Icons.Get(Ico.Nitra), Txt.Dim);
+                t.Row(Fmt.Full(nOut), "Nitra Spent in the Run", Icons.Get(Ico.Nitra), Txt.Dim);
+                t.Note = "Read every " + Settings.SampleSeconds.Value + " seconds with the rest of the timeline, so a pickup and a spend in between can cancel out.";
+                ShowTip(t, new Rect(mouse.x, gp.y + 20 * u, 1, 1));
+            }
+        }
+
+        // One of the two wallet graphs: its own scale from 0 to top, its name in its color at the top left.
+        private static void MiniGraph(Rect plot, bool gold, double top, Color col, string name, Func<float, float> xOf)
+        {
+            var run = D.Run;
+            Gfx.Fill(new Rect(plot.x, plot.yMax, plot.width, 1), new Color(1f, 1f, 1f, 0.18f));
+            Gfx.Fill(new Rect(plot.x, plot.y, plot.width, 1), new Color(1f, 1f, 1f, 0.06f));
+            T(new Rect(plot.x - 62 * u, plot.y - 9 * u, 54 * u, 18 * u), Fmt.Short(top), 12, Txt.Faint, TextAnchor.MiddleRight);
+            T(new Rect(plot.x - 62 * u, plot.yMax - 9 * u, 54 * u, 18 * u), "0", 12, Txt.Faint, TextAnchor.MiddleRight);
+            int m = 0, step = Mathf.Max(1, Mathf.CeilToInt(D.K / Mathf.Max(8f, plot.width / 2f)));
+            for (int k = 0; k < D.K && m < bufA.Length; k += step)
+            {
+                var sm = run.Samples[k];
+                int v = gold ? sm.Gold : sm.Nitra;
+                if (v < 0) continue;
+                bufA[m++] = new Vector2(xOf(D.T[k]), plot.yMax - plot.height * (float)(v / top));
+            }
+            if (m > 1)
+            {
+                Gfx.Area(bufA, m, plot.yMax, A(col, 0.14f));
+                Gfx.Lines(bufA, m, col, 2f * u);
+            }
+            Icons.Draw(new Rect(plot.x + 6 * u, plot.y + 4 * u, 13 * u, 13 * u), gold ? Ico.Gold : Ico.Nitra, col);
+            T(new Rect(plot.x + 23 * u, plot.y + 2 * u, 120 * u, 16 * u), name, 12, col, TextAnchor.MiddleLeft, Txt.Head);
         }
 
         // Time labels for a graph that always shows the whole run.

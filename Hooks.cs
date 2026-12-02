@@ -113,6 +113,11 @@ namespace DamageTracker
 
         private static void H(Tracker.Hk h) => Tracker.Hit(h);
 
+        // Safety skips that are expected: a method left unhooked because its code is shared with other methods, or a call
+        // a class check turned away. Each one is the mod working as intended, so they go to the debug log only. Up to
+        // 0.5.14 they were warnings and showed in yellow in the console on every launch.
+        internal static void Note(string msg) { if (Settings.DebugLog.Value) Plugin.L.LogInfo(msg); }
+
         // For the run end log: hook calls that were ignored because the object was not the hooked class.
         public static string SharedReport() => Real.Report();
 
@@ -186,7 +191,7 @@ namespace DamageTracker
                     c.Bad.Add(k);
                 }
                 if (c.Ignored++ == 0)
-                    Plugin.L.LogWarning("Hook on " + c.Name + " was called for a " + ClassName(k) + ": the game shares that code with other methods. Calls like this are ignored.");
+                    Hooks.Note("Hook on " + c.Name + " was called for a " + ClassName(k) + ": the game shares that code with other methods. Calls like this are ignored.");
                 return false;
             }
 
@@ -276,7 +281,7 @@ namespace DamageTracker
             private static extern IntPtr RtlLookupFunctionEntry(ulong pc, out ulong imageBase, IntPtr history);
 
             private static readonly Dictionary<Type, long> Centers = new();
-            private static readonly Dictionary<IntPtr, string> Claimed = new();
+            private static readonly Dictionary<IntPtr, string> Claimed = new(), ClaimedBy = new();
 
             // Every hook goes through here before it is patched. The game's build merges methods that compile to the same
             // code into one function, and two hooks on one function break the hooking library: in 0.5.8 the falling
@@ -290,10 +295,16 @@ namespace DamageTracker
                 string name = m.DeclaringType?.Name + "." + m.Name;
                 if (Claimed.TryGetValue(code, out var first))
                 {
-                    Plugin.L.LogWarning("Not hooking " + name + " (" + owner + "): the game compiled it into the same function as " + first + ", which is already hooked");
+                    // The same hook (one hook class, or one search) already sits on that function and runs for this
+                    // method too, so nothing is lost: only the debug log mentions it. A different hook there means this
+                    // method's own handling is missing, which is worth a warning.
+                    string msg = "Not hooking " + name + " (" + owner + "): the game compiled it into the same function as " + first + ", which is already hooked";
+                    if (ClaimedBy[code] == owner) Hooks.Note(msg + " by the same hook, so it is covered");
+                    else Plugin.L.LogWarning(msg + " by " + ClaimedBy[code]);
                     return false;
                 }
                 Claimed[code] = name;
+                ClaimedBy[code] = owner;
                 return true;
             }
 
@@ -318,13 +329,13 @@ namespace DamageTracker
                 {
                     // Could not measure: a method the game's own code names is fine, a compiler made one is not risked.
                     if (!m.Name.Contains("b__")) return true;
-                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + why);
+                    if (!quiet) Hooks.Note("Not hooking " + owner + "." + m.Name + ": " + why);
                     return false;
                 }
                 int size = Size(code);
                 if (size < MinBytes)
                 {
-                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": " + (size == 0 ? "its code is a few instructions" : "its code is " + size + " bytes") + ", which the game can share with other methods");
+                    if (!quiet) Hooks.Note("Not hooking " + owner + "." + m.Name + ": " + (size == 0 ? "its code is a few instructions" : "its code is " + size + " bytes") + ", which the game can share with other methods");
                     return false;
                 }
                 // A coroutine's MoveNext is placed next to the class that runs it.
@@ -333,7 +344,7 @@ namespace DamageTracker
                 long away = center != 0 ? Math.Abs(code.ToInt64() - center) : 0;
                 if (away > MaxDistance)
                 {
-                    if (!quiet) Plugin.L.LogWarning("Not hooking " + owner + "." + m.Name + ": its code is " + away / 1024 + " KB from the rest of " + home.Name + "'s, which is where the game keeps code it shares between classes");
+                    if (!quiet) Hooks.Note("Not hooking " + owner + "." + m.Name + ": its code is " + away / 1024 + " KB from the rest of " + home.Name + "'s, which is where the game keeps code it shares between classes");
                     return false;
                 }
                 return true;
@@ -785,7 +796,12 @@ namespace DamageTracker
         [HarmonyPatch(typeof(GameController), "UpdateGameState")]
         private static class State
         {
-            private static void Postfix(GameController __instance, EGameState __0) { if (Real.Is<GameController>(__instance)) Tracker.OnState(__0); }
+            private static void Postfix(GameController __instance, EGameState __0)
+            {
+                if (!Real.Is<GameController>(__instance)) return;
+                Tracker.Gc = __instance;
+                Tracker.OnState(__0);
+            }
         }
 
         [HarmonyPatch(typeof(CoreStatTracker), "OnPlayerDamageDone")]

@@ -26,7 +26,6 @@ namespace DamageTracker
 
         public static ConfigEntry<int> BodySize, NumberSize, HeaderSize, EffectThickness;
         public static ConfigEntry<string> TextEffect, BodyColor, NumberColor, HeaderColor;
-        public static ConfigEntry<bool> UseGameFonts;
 
         public static ConfigEntry<bool> ShowStatus, ShowStatusHeader, ShowStatusRate, ShowStatusTotal, ShowStatusPercent, ShowStatusIcons;
         public static ConfigEntry<int> StatusRows;
@@ -78,7 +77,6 @@ namespace DamageTracker
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Color of the source names, as a hex code.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Color of the numbers, as a hex code.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Color of the column names, as a hex code.");
-            UseGameFonts = Add(c, Text, "UseGameFonts", true, "Uses the game's own fonts, Rift Soft for headers and Acumin Pro for everything else. Turning this off uses Unity's default font.");
 
             ShowStatus = Add(c, Status, "ShowStatus", true, "Shows the status panel under the damage bars, with which sources applied which status and how often.");
             ShowStatusHeader = Add(c, Status, "ShowHeader", true, "Shows the column names above the status bars.");

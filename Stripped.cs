@@ -3,7 +3,7 @@
 //
 // IL2CPP strips engine C# methods the game itself never calls, and the generated interop bindings only list what is
 // left. A mod built against an older install then fails with MissingMethodException the first time it reaches one.
-// Missing in 1.2.4p: the GUIStyle.font and .clipping setters, GL.PushMatrix / PopMatrix / LoadPixelMatrix(),
+// Missing in 1.2.4p: the GUIStyle.font and .clipping setters (only clipping is used now), GL.PushMatrix / PopMatrix / LoadPixelMatrix(),
 // GUI.BeginClip / EndClip, GUIUtility.RotateAroundPivot, Sprite.textureRect, the 2 and 4 argument GUI.DrawTexture,
 // RenderTexture.GetTemporary(w, h, depth, format) and the Mathf constants.
 //
@@ -41,29 +41,12 @@ namespace DamageTracker
     // failed check that setter is not used again and the style keeps Unity's default.
     internal static class StyleProps
     {
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SetPtrFn(IntPtr self, IntPtr value);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SetIntFn(IntPtr self, int value);
 
-        private static readonly Lazy<SetPtrFn> SetFontFn = new(() =>
-            ICall.Find<SetPtrFn>("UnityEngine.GUIStyle::set_font_Injected", "UnityEngine.GUIStyle::set_font"));
         private static readonly Lazy<SetIntFn> SetClippingFn = new(() =>
             ICall.Find<SetIntFn>("UnityEngine.GUIStyle::set_clipping_Injected", "UnityEngine.GUIStyle::set_clipping"));
 
-        private static bool fontOff, clippingOff;
-
-        public static void SetFont(GUIStyle s, Font f)
-        {
-            if (fontOff || f == null) return;
-            var fn = SetFontFn.Value;
-            if (fn != null)
-            {
-                fn(s.m_Ptr, f.m_CachedPtr);
-                var now = s.font;
-                if (now != null && now.GetInstanceID() == f.GetInstanceID()) return;
-            }
-            fontOff = true;
-            Plugin.L.LogWarning("GUIStyle.font cannot be set in this game version, text uses Unity's default font");
-        }
+        private static bool clippingOff;
 
         public static void SetClipping(GUIStyle s, TextClipping c)
         {

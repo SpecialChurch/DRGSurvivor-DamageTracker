@@ -49,6 +49,7 @@ namespace DamageTracker
         public float T;
         public int Depth, Threat;
         public float Hp = -1f;  // the player's health as a share of max, -1 when not known (runs saved before 0.5.13)
+        public int Gold = -1, Nitra = -1;   // in the wallet at this time, -1 when not known (runs saved before 0.5.14)
         public double[] Cum;   // cumulative damage per source index at this time
         public double[] Stat;  // cumulative status applications per type
     }

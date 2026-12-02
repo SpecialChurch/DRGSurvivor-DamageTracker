@@ -50,9 +50,9 @@ namespace DamageTracker
             Perf.On = Perf.Log || Settings.DebugOverlay.Value;
             Perf.Frame(Time.unscaledDeltaTime);
             long t = Perf.T();
+            Tracker.PollState();
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
-            GameFonts.Tick();
             Icons.Pump();
         }
 
@@ -85,7 +85,7 @@ namespace DamageTracker
         private static void Recover(Exception e)
         {
             Gfx.Recover();
-            if (e is Il2CppInterop.Runtime.ObjectCollectedException) { Icons.Drop(); GameFonts.Lost(); }
+            if (e is Il2CppInterop.Runtime.ObjectCollectedException) Icons.Drop();
         }
 
         private void OnApplicationQuit()

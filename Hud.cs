@@ -1,5 +1,5 @@
 // Authors: Turtle-12 & SlyVitality
-// In run HUD, styled to sit with the game's own HUD: its soft dark fade, its hazard bracket, its amber and its fonts.
+// In run HUD, styled to sit with the game's own HUD: its soft dark fade, its hazard bracket and its amber.
 // Rows are rebuilt four times a second; every frame only draws cached strings. The rows and header chips answer the
 // mouse with tooltips, so the icons can be learned without a manual.
 //
@@ -61,7 +61,9 @@ namespace DamageTracker
         public static void OnGUI()
         {
             var state = Tracker.State;
-            bool shop = state == EGameState.SHOP;
+            // Between Depths: the shop, and the outro before it while the Drop Pod leaves. The game's state only showed up
+            // here once Tracker started reading it every frame (0.5.14), so before that this never matched.
+            bool shop = state == EGameState.SHOP || state == EGameState.CORE_OUTRO;
             if (!Settings.Enabled.Value || Tracker.Run == null || (state != EGameState.CORE && !(shop && Settings.ShowInShop.Value))) { Release(); return; }
             bool paused = Time.timeScale <= 0f;
             if (Settings.HideWhenPaused.Value && paused && !shop) { Release(); return; }
@@ -195,7 +197,7 @@ namespace DamageTracker
                 Plugin.L.LogInfo("Warm up took " + ((t6 - t0) * Perf.Ms).ToString("0.0") + " ms (styles " + ((t1 - t0) * Perf.Ms).ToString("0.0") +
                     ", shapes " + ((t2 - t1) * Perf.Ms).ToString("0.0") + ", text " + ((t3 - t2) * Perf.Ms).ToString("0.0") +
                     ", icons " + ((t4 - t3) * Perf.Ms).ToString("0.0") + ", lines " + ((t5 - t4) * Perf.Ms).ToString("0.0") +
-                    ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + "); text: " + parts + "; fonts " + Styles.Body.font?.name + " / " + Styles.Head.font?.name);
+                    ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + "); text: " + parts);
         }
 
         // The chip on the left of a row: the damage type's icon, or the melee or hazard icon. Damage with no known type

@@ -5,9 +5,14 @@
 - The Run Review uses the game's holo map background once the game has loaded it
 - New Opacity setting fades the whole meter, and BackgroundOpacity at 1 is solid
 - New DebugOverlay setting shows frame timing in the top right corner
-- UseGameFonts now does what it says: Rift Soft for headers and Acumin Pro for everything else
+- Gold and Nitra graph on the Dive Stats page, with how much of each you collected and spent
+- UseGameFonts is removed. It never changed anything.
+- The safety notes about shared game code no longer show as yellow warnings on every launch. They are in the debug log.
 - Fixes
   - The lock sat outside the meter and disappeared before the mouse got to it. It now sits in the header whenever the meter can be moved.
+  - The meter never showed in the shop. The mod missed the game switching to the shop, and now reads the game's state every frame.
+  - Exploder blasts that hit you were not counted in Caught You in the Blast
+  - Tooltip labels wrapped while there was room, and the Run Review header chips let long text run past their edges
 
 ## 0.5.13 (2026-12-02)
 - New Dive Stats page in the Run Review

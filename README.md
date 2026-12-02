@@ -25,7 +25,7 @@ Read only: it changes no game values, and Steam achievements still work.
 
 ![Lanes page](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/slitherrun-example-lanes.png)
 
-- **Dive Stats**: damage taken, healing, Armor and Dodge, the final boss, Lootbugs, Exploders baited and who hurt you the most
+- **Dive Stats**: damage taken, healing, Armor and Dodge, the final boss, Lootbugs, Exploders baited, who hurt you the most, and your Gold and Nitra over the run
 
 ![Dive Stats page](https://raw.githubusercontent.com/SpecialChurch/DRGSurvivor-DamageTracker/master/screenshots/slitherrun-example-stats.png)
 

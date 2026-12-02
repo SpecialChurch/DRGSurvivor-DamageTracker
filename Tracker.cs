@@ -23,6 +23,7 @@ namespace DamageTracker
     {
         public static Run Run, Last;
         public static EGameState State = EGameState.SPLASH;
+        public static GameController Gc;           // from the state hook, read every frame by PollState
         public static RunStateManager Rsm;
         public static MinionGrower Grower;          // the game's threat counter
         public static RunSettingsManager RunSettings;
@@ -73,6 +74,7 @@ namespace DamageTracker
 
         public static void OnState(EGameState s)
         {
+            if (s != State && Settings.DebugLog.Value) Plugin.L.LogInfo("Game state " + State + " to " + s + (Run != null ? " at " + Fmt.Time(Clock) : ""));
             State = s;
             switch (s)
             {
@@ -90,6 +92,40 @@ namespace DamageTracker
 
         public static void EnsureRun() { if (Run == null) Start(); }
 
+        // The game's state, read every frame. The game does not change it through UpdateGameState every time: the shop
+        // between Depths (SHOP) is set some other way, so up to 0.5.14 the mod never saw it, and the meter's ShowInShop
+        // setting did nothing. Reading the state itself catches every change, however the game makes it.
+        public static void PollState()
+        {
+            var gc = Gc;
+            if (gc == null) return;
+            EGameState s;
+            try { s = gc.State; }
+            catch (Exception) { Gc = null; return; }
+            if (s != State) OnState(s);
+        }
+
+        // Gold and Nitra in the player's wallet right now, -1 when it cannot be read.
+        private static bool walletBroken;
+
+        private static void ReadWallet(out int gold, out int nitra)
+        {
+            gold = nitra = -1;
+            if (walletBroken || Gc == null) return;
+            try
+            {
+                var w = Gc.wallet;
+                if (w == null) return;
+                gold = w.Gold;
+                nitra = w.Nitra;
+            }
+            catch (Exception e)
+            {
+                walletBroken = true;
+                Plugin.L.LogInfo("Could not read Gold and Nitra from the wallet, the Run Review will not have them: " + e.GetType().Name);
+            }
+        }
+
         private static void Start()
         {
             // Start is kept in UTC, so a shared run file does not carry the player's time zone. Id stays local, for the file name.
@@ -106,6 +142,8 @@ namespace DamageTracker
             hitsPlayer = hitsNoAttackerPlayer = hitsEnv = envKills = strayKills = selfExploded = typedHits = hitsSource = hitsWeaponQuiet = 0;
             strayHp = dmgSource = dmgWeaponQuiet = 0;
             blast = default;
+            lastOffAt = -99f;
+            nearOffLogged = 0;
             rollSrc = null;
             EnvCtx = null;
             BlockCtx = null;
@@ -652,8 +690,12 @@ namespace DamageTracker
         private const float BlastWindow = 0.75f;
         private static readonly List<float> OffAt = new(), BlastAt = new();
 
+        private static float lastOffAt = -99f;
+        private static int nearOffLogged;
+
         private static void WentOff()
         {
+            lastOffAt = Clock;
             Run.Stats.Exploded++;
             Expire();
             if (BlastAt.Count > 0) BlastAt.RemoveAt(0); else OffAt.Add(Clock);
@@ -672,15 +714,47 @@ namespace DamageTracker
             while (BlastAt.Count > 0 && (all || Clock - BlastAt[0] > BlastWindow)) BlastAt.RemoveAt(0);
         }
 
-        // An exploder's blast: the exploder as the attacker, or an explosion with no attacker at all.
-        private static bool IsBlast(Entity by, EDamageSource src)
+        // An exploder's blast: a hit that lands while an exploder's own code runs (its ActivateWeapon, which sets it off),
+        // or the exploder as the attacker. An explosion with no attacker is handled where this is called. 0.5.13 only
+        // knew the last two, and in a run where blasts did hit the player, none of them came in that way: Caught You in
+        // the Blast read 0.
+        private static bool IsBlast(PlayerHit h)
         {
-            if (by == null) return src == EDamageSource.EXPLOSION;
-            try { var en = by.TryCast<Enemy>(); return en != null && IsExploder(en); } catch (Exception) { return false; }
+            if (h.Env == "Exploders") return true;
+            if (h.By == null) return false;
+            try { var en = h.By.TryCast<Enemy>(); return en != null && IsExploder(en); } catch (Exception) { return false; }
+        }
+
+        // Debug log: how hits on the player reach the game, once for every kind (damage source, type, attacker's class and
+        // whose code was running), and every hit within a second of an exploder going off, for the first 20. That shows
+        // what an exploder's blast looks like if one is still missed.
+        private static readonly HashSet<string> HitKinds = new();
+
+        private static void LogPlayerHit(PlayerHit h, long lost, bool blast)
+        {
+            string by = h.By == null ? "none" : ClassOf(h.By);
+            string kind = h.Src + "/" + h.Type + "/" + by + "/" + (h.Env ?? "-");
+            float since = Clock - lastOffAt;
+            bool near = since >= 0f && since <= 1f && nearOffLogged < 20;
+            if (!near && (HitKinds.Count >= 40 || !HitKinds.Add(kind))) return;
+            if (near) nearOffLogged++;
+            Plugin.L.LogInfo((near ? "Player hit " + since.ToString("0.00") + " s after an exploder went off" : "Player hit, first of its kind") +
+                ": source " + h.Src + ", type " + h.Type + ", attacker " + by + (h.Env != null ? ", inside " + h.Env + " code" : "") +
+                ", health lost " + lost + ", counted as " + (blast ? "an exploder blast" : HurtBy(h.By, h.Src, h.Type)) + " at " + Fmt.Time(Clock));
+        }
+
+        private static string ClassOf(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase o)
+        {
+            try
+            {
+                IntPtr k = System.Runtime.InteropServices.Marshal.ReadIntPtr(o.Pointer);
+                return System.Runtime.InteropServices.Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_name(k)) ?? "unknown";
+            }
+            catch (Exception) { return "unknown"; }
         }
 
         // A hit on the player, from just before the game handles it. Ok is false when there is nothing to measure.
-        public struct PlayerHit { public bool Ok, Raw; public long Hp, Dmg; public EDamageSource Src; public EDamageType Type; public Entity By; }
+        public struct PlayerHit { public bool Ok, Raw; public long Hp, Dmg; public EDamageSource Src; public EDamageType Type; public Entity By; public string Env; }
 
         public static PlayerHit PlayerHitStart(Player p, long dmg, EDamageType type, EDamageSource src, Entity by, bool ignoreReduction)
         {
@@ -694,6 +768,7 @@ namespace DamageTracker
             h.Type = type;
             h.By = by;
             h.Raw = ignoreReduction;
+            h.Env = EnvCtx;   // whose code is running: "Exploders" while an exploder's own code runs
             return h;
         }
 
@@ -721,12 +796,17 @@ namespace DamageTracker
                 st.HitsTaken++;
                 st.Taken += lost;
                 string who = HurtBy(h.By, h.Src, h.Type);
-                // an explosion with no attacker right after an exploder went off is that exploder's blast
-                if (h.By == null && h.Src == EDamageSource.EXPLOSION) { Expire(); if (OffAt.Count > 0) who = Names.Family(EKillScoreFamily.EXPLODER) ?? who; }
+                bool isBlast = IsBlast(h);
+                // An explosion with no attacker may be an exploder's blast: it pairs with one going off either way, and is
+                // named after the exploders when one just did.
+                bool loose = !isBlast && h.By == null && h.Src == EDamageSource.EXPLOSION;
+                if (loose) { Expire(); if (OffAt.Count > 0) isBlast = true; }
+                if (isBlast) who = "Exploders";
+                if (Settings.DebugLog.Value) LogPlayerHit(h, lost, isBlast);
                 st.TakenBy.TryGetValue(who, out var v);
                 st.TakenBy[who] = v + lost;
                 if (lost > st.BigTaken) { st.BigTaken = lost; st.BigTakenBy = who; st.BigTakenAt = Clock; }
-                if (IsBlast(h.By, h.Src)) BlastHit();
+                if (isBlast || loose) BlastHit();
                 if (!h.Raw && after > 0)
                 {
                     float kept = Mathf.Clamp01(lost / (float)h.Dmg);
@@ -1627,7 +1707,8 @@ namespace DamageTracker
             var cum = new double[r.Sources.Count];
             for (int i = 0; i < cum.Length; i++) cum[i] = r.Sources[i].Total;
             if (r.Mission == null && Clock > 1f) ReadRunInfo(r);
-            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = CurThreat, Hp = hpFrac, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
+            ReadWallet(out int gold, out int nitra);
+            r.Samples.Add(new Sample { T = Clock, Depth = d, Threat = CurThreat, Hp = hpFrac, Gold = gold, Nitra = nitra, Cum = cum, Stat = (double[])r.StatusGlobal.Clone() });
         }
 
         public static int Depth => depth;

@@ -437,7 +437,7 @@ namespace DamageTracker
             checkAt = Time.unscaledTime + 0.5f;
             var s = Settings.BodySize.Value + "," + Settings.NumberSize.Value + "," + Settings.HeaderSize.Value + Settings.BodyColor.Value +
                     Settings.NumberColor.Value + Settings.HeaderColor.Value + Settings.TextEffect.Value + Settings.EffectThickness.Value + "," +
-                    GameFonts.Version + Settings.UseGameFonts.Value + "," + Settings.Scale.Value;
+                    Settings.Scale.Value;
             if (s == key && Body != null) return false;
             key = s;
             return true;
@@ -451,35 +451,33 @@ namespace DamageTracker
             BodyC = Settings.Parse(Settings.BodyColor, Color.white);
             NumC = Settings.Parse(Settings.NumberColor, new Color(1f, 0.88f, 0.54f));
             HeadC = Settings.Parse(Settings.HeaderColor, new Color(1f, 0.69f, 0f));
-            Font body = GameFonts.Body, head = GameFonts.Head;
             int small = S(Mathf.Max(8, Settings.NumberSize.Value * 4 / 5)), bs = S(Settings.BodySize.Value), ns = S(Settings.NumberSize.Value), hs = S(Settings.HeaderSize.Value);
-            Body = Make(body, bs, TextAnchor.MiddleLeft, BodyC);
-            BodyD = Make(body, bs, TextAnchor.MiddleLeft, Color.black);
-            Num = Make(body, ns, TextAnchor.MiddleRight, NumC);
-            NumD = Make(body, ns, TextAnchor.MiddleRight, Color.black);
-            Head = Make(head, hs, TextAnchor.MiddleLeft, HeadC);
-            HeadD = Make(head, hs, TextAnchor.MiddleLeft, Color.black);
-            HeadK = Make(head, hs, TextAnchor.MiddleLeft, Gfx.Ink);
-            NumK = Make(body, ns, TextAnchor.MiddleRight, Gfx.Ink);
-            Cen = Make(head, S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, HeadC);
-            CenK = Make(head, S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, Gfx.Ink);
-            Big = Make(head, S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, BodyC);
-            BigD = Make(head, S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, Color.black);
-            ColL = Make(body, small, TextAnchor.MiddleLeft, HeadC);
-            ColLD = Make(body, small, TextAnchor.MiddleLeft, Color.black);
-            ColR = Make(body, small, TextAnchor.MiddleRight, HeadC);
-            ColRD = Make(body, small, TextAnchor.MiddleRight, Color.black);
-            Small = Make(body, small, TextAnchor.MiddleLeft, BodyC);
-            SmallD = Make(body, small, TextAnchor.MiddleLeft, Color.black);
+            Body = Make(bs, TextAnchor.MiddleLeft, BodyC);
+            BodyD = Make(bs, TextAnchor.MiddleLeft, Color.black);
+            Num = Make(ns, TextAnchor.MiddleRight, NumC);
+            NumD = Make(ns, TextAnchor.MiddleRight, Color.black);
+            Head = Make(hs, TextAnchor.MiddleLeft, HeadC);
+            HeadD = Make(hs, TextAnchor.MiddleLeft, Color.black);
+            HeadK = Make(hs, TextAnchor.MiddleLeft, Gfx.Ink);
+            NumK = Make(ns, TextAnchor.MiddleRight, Gfx.Ink);
+            Cen = Make(S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, HeadC);
+            CenK = Make(S(Settings.HeaderSize.Value - 2), TextAnchor.MiddleCenter, Gfx.Ink);
+            Big = Make(S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, BodyC);
+            BigD = Make(S(Settings.HeaderSize.Value * 2), TextAnchor.MiddleCenter, Color.black);
+            ColL = Make(small, TextAnchor.MiddleLeft, HeadC);
+            ColLD = Make(small, TextAnchor.MiddleLeft, Color.black);
+            ColR = Make(small, TextAnchor.MiddleRight, HeadC);
+            ColRD = Make(small, TextAnchor.MiddleRight, Color.black);
+            Small = Make(small, TextAnchor.MiddleLeft, BodyC);
+            SmallD = Make(small, TextAnchor.MiddleLeft, Color.black);
         }
 
         private int S(int size) => Mathf.Max(6, Mathf.RoundToInt(size * Sc));
 
-        private static GUIStyle Make(Font f, int size, TextAnchor a, Color c)
+        private static GUIStyle Make(int size, TextAnchor a, Color c)
         {
             var s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = false };
             StyleProps.SetClipping(s, TextClipping.Clip);
-            StyleProps.SetFont(s, f);
             s.normal.textColor = c;
             return s;
         }
@@ -600,18 +598,14 @@ namespace DamageTracker
         public const int Body = 0, Head = 1;
         public static readonly Color Main = new Color(0.91f, 0.93f, 0.94f), Dim = new Color(0.62f, 0.69f, 0.71f), Faint = new Color(0.44f, 0.51f, 0.53f), Value = new Color(1f, 0.88f, 0.54f);
         private static readonly Dictionary<int, GUIStyle> Cache = new();
-        private static int ver = -1;
 
         public static GUIStyle Get(int face, int size, TextAnchor a, bool wrap = false)
         {
-            int v = GameFonts.Version * 2 + (Settings.UseGameFonts.Value ? 1 : 0);
-            if (v != ver) { Cache.Clear(); ver = v; }
             size = Mathf.Clamp(size, 6, 200);
             int key = (face << 28) | ((int)a << 20) | ((wrap ? 1 : 0) << 19) | size;
             if (Cache.TryGetValue(key, out var s)) return s;
             s = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = a, wordWrap = wrap };
             StyleProps.SetClipping(s, TextClipping.Overflow);
-            StyleProps.SetFont(s, face == Head ? GameFonts.Head : GameFonts.Body);
             s.normal.textColor = Color.white;
             s.padding.left = 0; s.padding.right = 0; s.padding.top = 0; s.padding.bottom = 0;
             Cache[key] = s;
@@ -721,7 +715,7 @@ namespace DamageTracker
             int n = Mathf.Min(t.Rows.Count, MaxRows);
 
             float titleW = Txt.Width(t.Title, Txt.Head, fsHead), subW = t.Sub != null ? Txt.Width(t.Sub, Txt.Body, fsSmall) : 0f;
-            float w = Mathf.Max(titleW, subW) + iconW + pad * 2, col = 0f;
+            float w = Mathf.Max(titleW, subW) + iconW + pad * 2, col = 0f, maxV = 0f;
             for (int i = 0; i < n; i++)
             {
                 var row = t.Rows[i];
@@ -729,17 +723,20 @@ namespace DamageTracker
                 LabText[i] = hasL && hasV ? row.Label + ":" : (hasL ? row.Label : null);
                 LabW[i] = LabText[i] != null ? Txt.Width(LabText[i], Txt.Body, fs) : 0f;
                 ValW[i] = hasV ? Txt.Width(row.Value, Txt.Body, fs) : 0f;
-                if (hasL && hasV) col = Mathf.Max(col, LabW[i]);
+                if (hasL && hasV) { col = Mathf.Max(col, LabW[i]); maxV = Mathf.Max(maxV, ValW[i]); }
             }
             for (int i = 0; i < n; i++)
             {
                 bool both = LabW[i] > 0 && ValW[i] > 0;
                 w = Mathf.Max(w, pad * 2 + kw + gap + (both ? col + gap + ValW[i] : LabW[i] + ValW[i]) + 2f * u);
             }
-            w = Mathf.Clamp(w, 260f * u, Mathf.Max(200f * u, Mathf.Min(420f * u, bounds.width - 8f)));
+            // The box grows to fit its rows up to 560 wide, so a long label stays on one line. Past that the label column
+            // gets whatever the widest value leaves (values capped at half), and only then does a label wrap. Up to 0.5.13
+            // the box stopped at 420 and labels wrapped at 62% of it, even with short values beside them.
+            w = Mathf.Clamp(w, 260f * u, Mathf.Max(200f * u, Mathf.Min(560f * u, bounds.width - 8f)));
 
             float lineH = fs * 1.25f, h = head + 8f * u, inner = w - pad * 2 - kw - gap;
-            col = Mathf.Min(col, inner * 0.62f);
+            col = Mathf.Min(col, inner - gap - Mathf.Min(maxV, inner * 0.5f));
             float valCol = inner - col - gap;
             for (int i = 0; i < n; i++)
             {

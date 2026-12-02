@@ -82,12 +82,18 @@ Status and threat lines:
 - `... with no known source at ...` and `Environment damage with no known cause at ...` describe a sample of unclaimed statuses, freezes and environment hits: the hit in progress (enemy, damage source and type) and whose code was running. Unity's call stacks come back empty in this game build, so this replaced them in 0.5.5.
 - `Run: mission ..., biome ..., hazard level index ...` once per run, and `Threat A to B in depth N` for every change of the game's threat counter. The index starts at 0, so the review shows index 4 as Hazard 5.
 
+State and wallet lines:
+- `Game state A to B at m:ss` for every change of the game's state. The game sets some states (the shop) without going through `UpdateGameState`, so since 0.5.14 the mod also reads the state every frame (`Tracker.PollState`), and the meter's in-shop display depends on that.
+- `Could not read Gold and Nitra from the wallet` once, if the wallet cannot be read; the Gold and Nitra graph is then empty.
+
 Dive Stats lines:
+- `Player hit, first of its kind: source ..., type ..., attacker ..., inside ... code` once for every way a hit on the player arrives, and `Player hit N s after an exploder went off: ...` for the first 20 hits within a second of an exploder going off, with what the mod counted it as.
 - `Dodge seen inside a hit on the player` or `Dodge seen outside any hit` the first time each happens: which way dodge damage is being worked out.
 - `Run ended: WIN` (or `DIE`, `MISSED_DROPPOD`, `ABORT`) when the game ends the run.
 - `Interest at the drop pod: N gold, M nitra` every time the interest quirk pays out.
 
-Hook lines:
+Hook lines (the skip notes and `Hook on X was called for a Y` are debug log only since 0.5.14; they used to show as warnings in the console on every launch, though each one is the mod working as intended):
+- `Not hooking X: its code is a few instructions ...` and `... compiled it into the same function as Y ... by the same hook, so it is covered`: methods left alone because the game shares their code. A warning is left only for a shared function held by a different hook, since that one would lose its own handling.
 - `Hook on X was called for a Y` the first time a hook is reached from another class's code, and `Hook calls ignored as not the hooked class` with the counts at the end of a run.
 - `Artifact hooks: N methods on M artifacts` and `Map block hooks: N methods on M kinds of block` at start, `Artifact X` the first time each one runs, and `Source credited: X` when a melee or artifact source first gets something.
 - `Unknown damage type / damage source / status N` if a game update adds a value the mod does not know.
@@ -159,13 +165,14 @@ The game's interop assembly is just stubs, so its logic cannot be read. The mod 
 - Icons get copied into textures the mod owns. Drawing the game's own sprites crashes once the game unloads them. They are looked up by exact sprite name a few times per game state (menu, run, end screen), a slice per frame so it does not hitch. Each one found is logged as `Icon X = game sprite Y`. One sprite name can serve several icons; up to 0.5.12 a name only reached the first icon that listed it, so the clock never got `Icon_Duration`. Weapon and artifact icons picked up during a run are copied on the graphics card only, since reading them back stalled the frame for 20 to 25 ms.
 
 ## Fonts
-The game cannot load font files at runtime, so bundling fonts did not work (tried up to 0.3.9). The mod borrows the game's own Rift Soft Bold and Acumin Pro Condensed, and falls back to Unity's default font without them. `UseGameFonts` in the Text settings turns it off.
-- Both are Unity fonts with their font data inside, in the game's Resources at `Fonts & Materials/Rift_Soft_Bold` and `Fonts & Materials/AcuminProCondensed` (game 1.2.4p). Since 0.5.14 they are loaded from there on the first frame. The log says `Using the game font ... (Resources)`.
-- From 0.5.1 to 0.5.13 the mod only searched loaded objects for them, and the game never loads them itself: it draws its text with TextMeshPro assets that keep no source font. So `UseGameFonts` did nothing in those versions. The search (menu, run and end screen, logged as `Fonts loaded in ...` and `TextMeshPro font assets in ...`) still runs if the Resources load fails.
+All text uses Unity's default font. Borrowing the game's own fonts was tried from 0.5.0 to 0.5.14 and never worked, so `UseGameFonts` and `Fonts.cs` were removed in 0.5.14:
+- Bundling font files did not work: the game cannot load them at runtime (tried up to 0.3.9).
+- The game's Rift Soft Bold and Acumin Pro Condensed are Unity fonts in its Resources (`Fonts & Materials/Rift_Soft_Bold`, `Fonts & Materials/AcuminProCondensed`), but the game never loads them itself. It draws its text with TextMeshPro assets that keep no source font, so searching loaded objects (0.5.1 to 0.5.13) found nothing.
+- Loading them from Resources worked (0.5.14 dev build), but Unity unloaded them again at the next scene change, since nothing in the game uses them and a GC handle only pins the wrapper. Setting `hideFlags` to `DontUnloadUnusedAsset` on them would likely keep them, if this is ever picked up again.
 
 ## Stripped Engine Methods
 IL2CPP drops engine C# methods the game itself never calls, and BepInEx's generated interop only lists what is left. Game 1.2.4p (Unity 6000.4.7f1, Nov 2026) lost several the mod used, so 0.5.0 failed with `MissingMethodException` on every install that had updated. Since 0.5.1 the mod calls only methods that still exist in the bindings. Two kinds of stripped method get stand-ins in `Stripped.cs`:
-- The `GUIStyle.font` and `.clipping` setters and the GL matrix calls go straight to the engine's native functions, which are still in `UnityPlayer.dll`. Each style setter is checked with its getter. If a check fails, the log says so and text uses Unity's default font or clipping. If the GL calls are missing, graphs draw as bars.
+- The `GUIStyle.clipping` setter and the GL matrix calls go straight to the engine's native functions, which are still in `UnityPlayer.dll`. The setter is checked with its getter. If the check fails, the log says so and text keeps Unity's default clipping. If the GL calls are missing, graphs draw as bars.
 - `RotateAroundPivot`, `BeginClip`, `Sprite.textureRect`, `RenderTexture.GetTemporary(w, h, depth, format)` and the `Mathf` constants are rebuilt from methods that are still there.
 
 After a game update, build against the regenerated `BepInEx/interop` to catch new gaps: each stripped method shows up as a compile error.
@@ -182,7 +189,6 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 | `Review.cs` | Post-run review: Briefing, Lanes and Dive Stats pages |
 | `Ui.cs` | Drawing helpers shared by both: notched panels, lines, text, tooltips |
 | `Icons.cs` | Game icon lookup and copying, plus drawn fallbacks shown until the game's sprites turn up |
-| `Fonts.cs` | Loads the game's fonts from its Resources |
 | `History.cs` | Saving, loading and pruning run files |
 | `Perf.cs` | Timing and error counting for the debug log, and the debug overlay |
 | `Stripped.cs` | Stand-ins for Unity methods the game build stripped (see below) |
@@ -195,7 +201,8 @@ After a game update, build against the regenerated `BepInEx/interop` to catch ne
 - Co-op is not tracked.
 - Not seen in play yet: freezes, spreads and artifact ground zones (the run end log's `Not seen yet this session` line), map blocks naming hits (Salt Pits falling rocks), the pod rows from 0.5.11 and B0b-33.
 - Slow counts every hit that applies it, enemies already slowed included. Counting only enemies newly slowed may be worth doing later.
-- New in 0.5.14 and not checked in play yet: the game fonts from Resources, the holo map background, the review filter, Opacity, the lock in the header and the debug overlay.
+- Checked in play for 0.5.14: the holo map background and the debug overlay. Not checked yet: the meter in the shop (needs the state polling), exploder blasts on the player (see below), the Gold and Nitra graph, the review filter, Opacity and the lock in the header.
+- Exploder blasts on the player: in a 0.5.14 test run several blasts hit the player and none were counted (Caught You in the Blast 0, no Exploders in Damage Taken From). None of them arrived with the exploder as the attacker or as an explosion with no attacker. A hit that lands while the exploder's own code runs now counts too, and the debug log's `Player hit ...` lines show how hits arrive, so the next log with blasts in it settles which way they come.
 - Default settings that change after release are moved over once for players still on the old default (`MoveOffOldDefaults` in `Settings.cs`, tracked in `turtle12.drgsurvivor.damagetracker.state.cfg`). 0.5.13 moved MinPercent from 0.5 to 0.
 - Icons are matched by sprite name. Any the game has not loaded yet show the mod's drawn version until it has. Where the game has no icon for the exact thing, a game icon that fits stands in: `Icon_Swarm` for Lootbugs, `Icon_Impact-vs-Potency` for Stun and `Icon_AddCryo` for Freeze.
 
