@@ -414,7 +414,7 @@ namespace DamageTracker
             if (d.Peak > 0 && d.K > 0)
             {
                 int k = d.PeakK;
-                var f = new Finding { Icon = Ico.Dps, Tint = Txt.Value, Lead = "Peak of " + Fmt.Short(d.Peak) + " DPS at " + Fmt.Time(d.T[k]) + ",", Rest = "with Threat at " + smp[k].Threat + ".",
+                var f = new Finding { Icon = Ico.Dps, Tint = Txt.Value, Lead = "DPS peaked at " + Fmt.Short(d.Peak) + " around " + Fmt.Time(d.T[k]) + ",", Rest = "with Threat at " + smp[k].Threat + ".",
                     Title = "Peak DPS", Span = true, A = Mathf.Max(0, d.T[k] - d.Window * d.Interval), B = d.T[k] };
                 f.Rows.Add(new[] { Fmt.Num(d.Peak), "DPS Over 10 Seconds" });
                 f.Rows.Add(new[] { smp[k].Threat.ToString(), "Threat at the Time" });
@@ -430,7 +430,7 @@ namespace DamageTracker
             if (top != null)
             {
                 var f = new Finding { Icon = Ico.Threat, Tint = Threat, Title = "Threat by Depth", Span = true, A = top.T0, B = Mathf.Max(top.ReachT, top.T0 + 1f),
-                    Lead = "Threat reached " + top.Threat + " in " + top.Name + ",", Rest = Fmt.Time(top.ReachT - top.T0) + " into the Depth." };
+                    Lead = "Threat reached " + top.Threat + " in " + top.Name + ",", Rest = Fmt.Time(top.ReachT - top.T0) + " after the Drop Pod landed." };
                 foreach (var sg in d.Stages) f.Rows.Add(new[] { ThreatReach(sg), sg.Name + " Max Threat" });
                 f.Note = ThreatNote(d);
                 d.Finds.Add(f);
@@ -458,8 +458,8 @@ namespace DamageTracker
 
             if (d.Finds.Count < 5 && run.Rolls > 0)
             {
-                var f = new Finding { Icon = Ico.Crit, Tint = Color.white, Title = "Critical Hit Luck", Lead = "Critical Hits landed on " + Fmt.Share(run.Crits / (double)run.Rolls) + " of hits,",
-                    Rest = "with an average " + Fmt.Share(run.ChanceSum / run.Rolls) + " Critical Chance." };
+                var f = new Finding { Icon = Ico.Crit, Tint = Color.white, Title = "Critical Hit Luck", Lead = "Critical Hits landed on " + Fmt.Share(run.Crits / (double)run.Rolls) + " of weapon hits,",
+                    Rest = "against an average Critical Chance of " + Fmt.Share(run.ChanceSum / run.Rolls) + "." };
                 f.Rows.Add(new[] { Fmt.Num(run.Rolls), "Weapon Hits Rolled" });
                 d.Finds.Add(f);
             }
@@ -813,7 +813,7 @@ namespace DamageTracker
             t.Row(Fmt.Num(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(Fmt.Share(run.Total > 0 ? s.Total / run.Total : 0), "Share of the Run", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(Fmt.Num(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
-            if (s.Hits > 0) { t.Row(Fmt.Share(s.Crits / (double)s.Hits), "Critical Hit Rate", Icons.Get(Ico.Crit)); t.Row(Fmt.Num(s.Hits), "Hits", Icons.Get(Ico.Crit), Txt.Dim); }
+            if (s.Hits > 0) t.Row(Fmt.Share(s.Crits / (double)s.Hits) + " over " + Fmt.Num(s.Hits) + " hits", "Critical Hit Rate", Icons.Get(Ico.Crit));
             double mixSum = 0;
             int kinds = 0;
             for (int k = 0; k < 6; k++) { mixSum += s.Dmg[k]; if (s.Dmg[k] > 0) kinds++; }

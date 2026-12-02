@@ -133,7 +133,7 @@ The review's third page. All of it is in the run file under `ps`, and runs from 
 - **Interest:** the wallet's gold and nitra just before and after `QHandlerCurrencyInterest.OnDropPodEnter`, the only interest payout in the game.
 
 ## Text Style
-All text in the mod uses the game's own names and terms (B0b-33, Multi Crit, Critical Hit, Threat, Depth). A data point is written "Label: value", with the label in Title Case: tooltip rows, the Dive Stats card lines and labels in the review all follow it. `TipData.Row(value, label)` keeps that argument order, and `TipBox` draws the label first, with the values lined up after the widest label. The value only comes first where the game writes it that way. Findings stay as sentences, since each one is a statement about the run.
+All text in the mod uses the game's own names and terms (B0b-33, Multi Crit, Critical Hit, Threat, Depth). A data point is written "Label: value", with the label in Title Case: tooltip rows, the Dive Stats card lines and labels in the review all follow it. `TipData.Row(value, label)` keeps that argument order, and `TipBox` draws the label first, with the values lined up after the widest label. The value only comes first where the game writes it that way. A value can carry its context, as in "Critical Hit Rate: 19% over 3,155 hits". Findings stay as sentences, since each one is a statement about the run, written plainly.
 
 ## How It Works
 The game's interop assembly is just stubs, so its logic cannot be read. The mod puts Harmony patches on a small set of methods and reads the game's own counters.

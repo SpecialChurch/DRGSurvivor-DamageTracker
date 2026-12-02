@@ -547,7 +547,7 @@ namespace DamageTracker
                 t.Row(Fmt.Num(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
                 t.Row(Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0), "Share of All Damage", Icons.Get(Ico.Dps), Txt.Value);
                 t.Row(Fmt.Num(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
-                if (s.Hits > 0) { t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits), "Critical Hit Rate", Icons.Get(Ico.Crit)); t.Row(Fmt.Num(s.Hits), "Hits", Icons.Get(Ico.Crit), Txt.Dim); }
+                if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits) + " over " + Fmt.Num(s.Hits) + " hits", "Critical Hit Rate", Icons.Get(Ico.Crit));
                 foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = DotNote(s.Type);
                 else if (s.Kind == Kind.Hazard) EnvTip(t, s);
