@@ -186,7 +186,7 @@ namespace DamageTracker
             Gfx.Area(WarmPts, 3, -3900f, Color.white);
             long t5 = Stopwatch.GetTimestamp();
 
-            var tip = new TipData { Title = "Warm up", Sub = sample, Note = sample, Icon = Icons.Get(Ico.Info) };
+            var tip = new TipData { Title = "Warm up", Sub = sample, Note = sample, Icon = Icons.Get(Ico.Dps) };
             tip.Row("1", "warm up", Icons.Get(Ico.Dps));
             TipBox.Draw(tip, r, new Rect(-6000f, -6000f, 3000f, 3000f), 1f);
             long t6 = Stopwatch.GetTimestamp();
@@ -198,13 +198,14 @@ namespace DamageTracker
                     ", tooltip " + ((t6 - t5) * Perf.Ms).ToString("0.0") + "); text: " + parts + "; fonts " + Styles.Body.font?.name + " / " + Styles.Head.font?.name);
         }
 
-        // The chip on the left of a row: the damage type's icon, or the melee, hazard or untracked symbol.
+        // The chip on the left of a row: the damage type's icon, or the melee or hazard icon. Damage with no known type
+        // gets the game's plain Damage icon (the one Damage Taken uses).
         public static Icon ChipIcon(SourceRec s)
         {
             if (s.Kind == Kind.Direct) return Icons.Get(Ico.Melee);
             if (s.Kind == Kind.Hazard) return Icons.Get(Ico.Threat);
-            if (s.Kind == Kind.Untracked) return Icons.Get(Ico.Info);
-            return Icons.Type(s.Type) ?? Icons.Get(Ico.Info);
+            if (s.Kind == Kind.Untracked) return Icons.Get(Ico.Hurt);
+            return Icons.Type(s.Type) ?? Icons.Get(Ico.Hurt);
         }
 
         public static Color ChipColor(SourceRec s) => s.Type >= 0 && s.Type < 6 ? Names.DamageColor[s.Type] : new Color(0.55f, 0.62f, 0.65f);
@@ -469,7 +470,7 @@ namespace DamageTracker
             if (idle)
             {
                 float hs = Mathf.Round(Settings.NumberSize.Value * 0.8f);
-                Icons.Draw(new Rect(x + 2, y + 4, hs, hs), Icons.Get(locked ? Ico.Lock : Ico.Info), Txt.Dim, true);
+                Icons.Draw(new Rect(x + 2, y + 4, hs, hs), Icons.Get(locked ? Ico.Lock : Ico.Spread), Txt.Dim, true);
                 st.Draw(new Rect(x + hs + 8, y, w - hs - 10, 20), locked ? "The meter is locked in place. Hover anything for details." : "Drag and drop to reposition the meter. Hover anything for details.", st.Small, st.SmallD);
             }
             if (lockShown)

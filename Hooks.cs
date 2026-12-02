@@ -19,14 +19,14 @@ namespace DamageTracker
     internal static class Hooks
     {
         private static Harmony harmony;
-        private static bool zoneTickOn, enemyDeathOn;
+        private static bool zoneTickOn;
 
         public static void Apply(string guid)
         {
             harmony = new Harmony(guid);
             foreach (var t in typeof(Hooks).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
             {
-                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick) || t == typeof(EnemyDeath)) continue;
+                if (t.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0 || t == typeof(ZoneTick)) continue;
                 PatchClass(t);
             }
             PatchSearched("Artifact", nameof(ArtifactCode), Artifacts.Targets, typeof(ArtifactCode));
@@ -44,14 +44,6 @@ namespace DamageTracker
             zoneTickOn = true;
             PatchClass(typeof(ZoneTick));
             Plugin.L.LogInfo("Ground zone tick hook applied");
-        }
-
-        // Enemy deaths are only watched once a boss has spawned, since every kill in the run would otherwise call it.
-        public static void EnsureEnemyDeath()
-        {
-            if (enemyDeathOn) return;
-            enemyDeathOn = true;
-            PatchClass(typeof(EnemyDeath));
         }
 
         // A hook class's targets are patched one by one rather than through Harmony's class processor, so each one goes
@@ -436,8 +428,8 @@ namespace DamageTracker
         [HarmonyPatch(typeof(Player), "TakeDamage")]
         private static class PlayerHurt
         {
-            private static void Prefix(Player __instance, long __0, EDamageSource __4, Entity __5, bool __6, out Tracker.PlayerHit __state) =>
-                __state = Real.Is<Player>(__instance) ? Tracker.PlayerHitStart(__instance, __0, __4, __5, __6) : default;
+            private static void Prefix(Player __instance, long __0, EDamageType __2, EDamageSource __4, Entity __5, bool __6, out Tracker.PlayerHit __state) =>
+                __state = Real.Is<Player>(__instance) ? Tracker.PlayerHitStart(__instance, __0, __2, __4, __5, __6) : default;
 
             private static void Postfix(Player __instance, bool __result, Tracker.PlayerHit __state) { if (__state.Ok) Tracker.PlayerHitEnd(__instance, __state, __result); }
             private static void Finalizer(Tracker.PlayerHit __state) => Tracker.PlayerHitDone(__state);
@@ -806,15 +798,13 @@ namespace DamageTracker
         [HarmonyPatch(typeof(CoreGameEvents), "TriggerStageBossSpawned")]
         private static class BossSpawned
         {
-            private static void Postfix(Il2CppObjectBase __0)
+            private static void Postfix(StageBossSpawnArgs __0)
             {
                 Tracker.Event("boss", "Boss Spawned");
-                try { Tracker.BossSpawnedBy(__0); } catch (Exception) { }
+                if (!Real.Is<StageBossSpawnArgs>(__0)) return;
+                try { Tracker.BossesSpawned(__0); } catch (Exception e) { Tracker.LogOnce("boss-args", "Could not read the boss spawn: " + e.Message); }
             }
         }
-
-        [HarmonyPatch(typeof(CoreGameEvents), "TriggerEnemyDeath")]
-        private static class EnemyDeath { private static void Postfix(EnemyDeathArgs __0) { if (Real.Is<EnemyDeathArgs>(__0)) Tracker.EnemyDied(__0); } }
 
         // The drop pod landing is put on the timeline by the pod search (Missions): the game's TriggerDropPodLanded, hooked here
         // up to 0.5.10, never fired in any saved run.
@@ -1103,7 +1093,15 @@ namespace DamageTracker
             private static void Postfix(WeaponHandler __instance, AOverclockData __0)
             {
                 if (!Real.Is<WeaponHandler>(__instance)) return;
-                try { Tracker.Event("overclock", __instance.Data.Title + " Overclock: " + __0.name.Replace('_', ' ')); } catch (Exception) { }
+                try { Tracker.Event("overclock", __instance.Data.Title + " Overclock: " + OverclockTitle(__0)); } catch (Exception) { }
+            }
+
+            // The overclock's name as the game shows it. Up to 0.5.12 this was the asset's name ("U OverclockStatMod FistOfFury").
+            private static string OverclockTitle(AOverclockData oc)
+            {
+                string t = null;
+                try { t = oc.Title; } catch (Exception) { }
+                return string.IsNullOrWhiteSpace(t) ? oc.name.Replace('_', ' ') : t.Trim();
             }
         }
 

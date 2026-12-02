@@ -1,8 +1,8 @@
 // Authors: Turtle-12 & SlyVitality
-// Icons. Wherever the game has its own icon (damage types, bosses, the drop pod, artifacts, overclocks, crits) the mod
-// uses that sprite, found by its exact name among the sprites the game has loaded. Every slot also has a fallback the
-// mod draws itself in the same style (bold rounded silhouette, light top, slightly darker bottom), used until the
-// game's sprite turns up and for the few things the game has no icon for (Stun, Frozen, Info).
+// Icons. Every icon is one of the game's own sprites, found by its exact name among the sprites the game has loaded.
+// Where the game has no icon for the exact thing, the closest game icon stands in: the Gold Sniffer icon for Lootbugs,
+// the Knockback icon for Stun and the Cryo zone icon for Freeze. Each slot also has a drawn fallback in the same style
+// (bold rounded silhouette, light top, slightly darker bottom), shown only until the game's sprite turns up.
 //
 // Game sprites are never drawn from the game's own textures: the game unloads those between scenes and drawing a dead
 // one crashes the process. Each one is copied once, on the main thread, into a texture this mod owns. The work is spread
@@ -22,7 +22,7 @@ namespace DamageTracker
     internal enum Ico
     {
         Kinetic, Cryo, Fire, Acid, Plasma, Electrical, Stun, Frozen, Depth, Boss, Objective, Secondary, Pod, Weapon, Artifact,
-        Overclock, Level, Threat, Swap, Crit, SuperCrit, Dot, Spread, Dps, Melee, Clock, Info,
+        Overclock, Level, Threat, Swap, Crit, SuperCrit, Dot, Spread, Dps, Melee, Clock,
         Hurt, Health, Regen, Armor, Dodge, Gold, Nitra, Lock, Blast, Lootbug, Count
     }
 
@@ -39,25 +39,27 @@ namespace DamageTracker
     {
         private const int Slots = (int)Ico.Count;
 
-        // Exact sprite names in the game, best first. Empty: the game has no icon for it.
+        // Exact sprite names in the game, best first. One sprite can serve more than one slot.
         private static readonly string[][] GameNames =
         {
             new[] { "Icon_KineticDamage", "Icon_KinecticDamage" }, new[] { "Icon_DamageType_Cryo" }, new[] { "Icon_DamageType_Fire" },
             new[] { "Icon_DamageType_Acid" }, new[] { "Icon_PlasmaDamage" }, new[] { "Icon_DamageType_Electrical" },
-            new string[0], new string[0], new[] { "Icon_MiningSpeed" }, new[] { "Icon_EliteBoss", "Icon_HB_Boss" },
+            new[] { "Icon_Knockback" }, new[] { "Icon_ZoneCryo" }, new[] { "Icon_MiningSpeed" }, new[] { "Icon_EliteBoss", "Icon_HB_Boss" },
             new[] { "_Icon-gold_MissionGoal", "Icon_Check-Large" }, new[] { "Icon_Star-Large" }, new[] { "icon-gold_DropPod", "ActZone_Icon_DropPod" },
             new[] { "Icon_Gear_Weaponmod", "Icon-Modifier_Weapons" }, new[] { "Icon-Modifier_Artifacts" }, new[] { "Icon-Modifier_Overclocks" },
             new[] { "Icon_XPGain" }, new[] { "Icon_Alert" }, new[] { "Icon-Toggle_Shuffle" }, new[] { "Icon_CritChance" }, new[] { "Icon_CritDamage" },
             new[] { "Icon_DMGlifetime", "Icon_Duration" }, new[] { "Icon_8-directions" }, new[] { "Icon_FireRate" },
-            new[] { "Icon_PickaxeExtender", "Icon_MeleeWeapon" }, new[] { "Icon_Duration" }, new string[0],
+            new[] { "Icon_PickaxeExtender", "Icon_MeleeWeapon" }, new[] { "Icon_Duration" },
             new[] { "Icon_Damage" }, new[] { "Icon_HP" }, new[] { "Icon_HPRegen" }, new[] { "Icon_Armor" }, new[] { "Icon_Dodge" },
-            new[] { "Icon_Gold_Grey" }, new[] { "Icon_Nitra_Grey" }, new[] { "Icon_Padlock-Large", "LockIcon" }, new[] { "Icon_ExplosiveDamage" }, new string[0]
+            new[] { "Icon_Gold_Grey" }, new[] { "Icon_Nitra_Grey" }, new[] { "Icon_Padlock-Large", "LockIcon" }, new[] { "Icon_ExplosiveDamage" }, new[] { "Icon_GoldSniffer" }
         };
         private static readonly string[] DecoNames = { "Gradient_HUD", "Bracket_HazardStripes" };
 
         private sealed class Job { public string Name; public int Slot = -1, Rank, Deco = -1; public Sprite Sprite; }
 
-        private static readonly Dictionary<string, int> Wanted = new();      // sprite name -> slot * 16 + rank, or 1000 + deco
+        // Sprite name to every slot that wants it, as slot * 16 + rank, or 1000 + deco. Up to 0.5.12 each name went to the
+        // first slot that listed it only, so Icon_Duration, the second choice for Dot, never reached the clock.
+        private static readonly Dictionary<string, List<int>> Wanted = new();
         private static readonly Icon[] Game = new Icon[Slots], Custom = new Icon[Slots];
         private static readonly int[] HaveRank = new int[Slots], QueuedRank = new int[Slots];
         private static readonly Texture2D[] Decos = new Texture2D[(int)Deco.Count];
@@ -76,15 +78,21 @@ namespace DamageTracker
             for (int s = 0; s < Slots; s++)
             {
                 HaveRank[s] = QueuedRank[s] = 99;
-                for (int r = 0; r < GameNames[s].Length; r++) if (!Wanted.ContainsKey(GameNames[s][r])) Wanted[GameNames[s][r]] = s * 16 + r;
+                for (int r = 0; r < GameNames[s].Length; r++) Want(GameNames[s][r], s * 16 + r);
             }
-            for (int d = 0; d < DecoNames.Length; d++) Wanted[DecoNames[d]] = 1000 + d;
+            for (int d = 0; d < DecoNames.Length; d++) Want(DecoNames[d], 1000 + d);
+        }
+
+        private static void Want(string name, int v)
+        {
+            if (!Wanted.TryGetValue(name, out var l)) Wanted[name] = l = new List<int>(1);
+            l.Add(v);
         }
 
         public static Icon Get(Ico i) => Game[(int)i] ?? Custom[(int)i];
         public static Icon Type(int type) => type >= 0 && type <= 5 ? Get((Ico)type) : null;
 
-        // Statuses use the icon of the damage type they belong to. Stun and Frozen have their own.
+        // Statuses use the icon of the damage type they belong to. Stun and Freeze have their own.
         public static Icon Status(int s)
         {
             switch (s)
@@ -326,19 +334,22 @@ namespace DamageTracker
 
         private static void Consider(Sprite sp)
         {
-            if (!Wanted.TryGetValue(sp.name, out int v)) return;
-            if (v >= 1000)
+            if (!Wanted.TryGetValue(sp.name, out var list)) return;
+            foreach (int v in list)
             {
-                int d = v - 1000;
-                if (DecoQueued[d]) return;
-                DecoQueued[d] = true;
-                Jobs.Enqueue(new Job { Deco = d, Sprite = sp });
-                return;
+                if (v >= 1000)
+                {
+                    int d = v - 1000;
+                    if (DecoQueued[d]) continue;
+                    DecoQueued[d] = true;
+                    Jobs.Enqueue(new Job { Deco = d, Sprite = sp });
+                    continue;
+                }
+                int slot = v / 16, rank = v % 16;
+                if (rank >= QueuedRank[slot]) continue;
+                QueuedRank[slot] = rank;
+                Jobs.Enqueue(new Job { Slot = slot, Rank = rank, Sprite = sp });
             }
-            int slot = v / 16, rank = v % 16;
-            if (rank >= QueuedRank[slot]) return;
-            QueuedRank[slot] = rank;
-            Jobs.Enqueue(new Job { Slot = slot, Rank = rank, Sprite = sp });
         }
 
         // ---- drawn fallbacks -------------------------------------------------------------------------
@@ -417,10 +428,10 @@ namespace DamageTracker
                 case Ico.Armor: return new[] { Poly(false, 8, 1.4f, 14, 3.4f, 13.2f, 9.8f, 8, 14.8f, 2.8f, 9.8f, 2, 3.4f) };
                 case Ico.Dodge: return new[] { Disc(8, 4, 2.2f), Poly(false, 5.4f, 7, 10.6f, 7, 11.4f, 14.6f, 4.6f, 14.6f), Seg(1.4f, 6, 3.4f, 10, 1.4f), Seg(14.6f, 6, 12.6f, 10, 1.4f) };
                 case Ico.Gold:
-                case Ico.Nitra: return new[] { Poly(false, 8, 1.4f, 13.4f, 6, 11, 14.6f, 5, 14.6f, 2.6f, 6), Seg(8, 1.4f, 8, 14.6f, 0.8f, true), Seg(2.6f, 6, 13.4f, 6, 0.8f, true) };
+                case Ico.Nitra:
+                case Ico.Lootbug: return new[] { Poly(false, 8, 1.4f, 13.4f, 6, 11, 14.6f, 5, 14.6f, 2.6f, 6), Seg(8, 1.4f, 8, 14.6f, 0.8f, true), Seg(2.6f, 6, 13.4f, 6, 0.8f, true) };
                 case Ico.Lock: return new[] { Ring(8, 6.4f, 3.4f, 1.8f), Poly(false, 3.2f, 7.4f, 12.8f, 7.4f, 12.8f, 14.8f, 3.2f, 14.8f), Disc(8, 10.4f, 1.3f, true), Seg(8, 10.4f, 8, 13, 1.1f, true) };
                 case Ico.Blast: return Join(Star(8, 8, 7.6f, 3.2f, 8));
-                case Ico.Lootbug: return new[] { Disc(8, 9.6f, 4.8f), Disc(8, 3.8f, 2.4f), Seg(3.4f, 8, 1, 6, 1.3f), Seg(3.4f, 11.6f, 1, 13.6f, 1.3f), Seg(12.6f, 8, 15, 6, 1.3f), Seg(12.6f, 11.6f, 15, 13.6f, 1.3f), Seg(4.6f, 9.8f, 11.4f, 9.8f, 0.9f, true) };
                 default: return new[] { Ring(8, 8, 6.2f, 1.8f), Seg(8, 7.2f, 8, 11.6f, 2f), Disc(8, 4.9f, 1.2f) };
             }
         }

@@ -1,22 +1,22 @@
 An in-run damage meter for Deep Rock Galactic: Survivor, by Turtle-12 and SlyVitality.
 
-The game tracks DPS per weapon. This shows the rest of the picture while you play: statuses, artifacts, Bosco, melee, the environment, crit rates and who is applying what. When the run ends you get a full breakdown with graphs, and every run is saved so you can look back at it later.
+The game tracks DPS per weapon. This shows the rest of the picture while you play: statuses, artifacts, Bosco, melee, the environment, Critical Hit rates and who is applying what. When the run ends you get a full breakdown with graphs, and every run is saved so you can look back at it later.
 
-Read only. It doesn't change any game values, so achievements should still work.
+Read only. It does not change any game values, and Steam achievements still work with it installed.
 
 ## In-run meter
 - One bar per **damage source**
   - Every weapon, each damage over time status, Bosco, melee, and any artifact or class artifact that deals damage
-  - Columns for DPS, total damage, share of all damage, and the crit and super crit rate each source is actually hitting
+  - Columns for DPS, total damage, share of all damage, and the Critical Hit and Multi Crit rate each source is actually hitting
   - Weapon DPS and totals come from the game's own tracking, so they match the in-game numbers
   - Bars are colored by damage type and split when a source deals more than 1 type, Carrier Drone for example
 - Status panel under it shows who is applying what
   - Applications per second, totals and share for each source, split by status
-  - Freeze counts enemies actually frozen, so a FRZ Shield Belt or a cryo weapon shows up even next to a big Burn build
+  - Freeze counts enemies actually frozen, so a FRZ Shield Belt or a Cryo weapon shows up even next to a big Burn build
 - Environment damage gets its own rows
-  - Exploders blowing up other enemies, Biome Hazards (explosive plants, falling rocks, icicles, twisters, red vines, etc.) and pods landing on things (supply pods, Brood Harvest's exchange pods, the drop pod)
-- Chips under the header for crit rate, super crit rate, threat and depth
-- Uses the game's own damage type and HUD icons
+  - Exploders blowing up other enemies, Biome Hazards (explosive plants, falling rocks, icicles, twisters, Red Vines, etc.) and pods landing on enemies (Supply Pods, Brood Harvest's Exchange Pods, the Drop Pod)
+- Chips under the header for Critical Hit rate, Multi Crit rate, Threat and Depth
+- Uses the game's own icons throughout
 - Hover any row or chip to see what it means and the numbers behind it, while playing or paused
 - Shows in the shop too, so your numbers are right there while you pick upgrades. Can be turned off.
 - Drag it anywhere while paused or in the shop, it stays where you drop it. The lock next to it stops it moving.
@@ -24,23 +24,23 @@ Read only. It doesn't change any game values, so achievements should still work.
 ## Run review
 - Opens on the end screen, or press **F8** in the main menu to look back at old runs
 - Briefing page
-  - Total damage, average DPS, run length, max threat and crit rate
-  - A few findings pulled from the run, like which depth carried it or which weapon applied the most of a status
-  - Graph of damage, DPS, or DPS by damage type across the run, with weapon and artifact pickups marked and threat underneath
-  - A card per depth with its DPS, damage type mix, threat and what you picked up there
+  - Total damage, average DPS, run length, max Threat and Critical Hit rate
+  - A few findings pulled from the run, like which Depth carried it or which weapon applied the most of a status
+  - Graph of damage, DPS, or DPS by damage type across the run, with weapon and artifact pickups marked and Threat underneath
+  - A card per Depth with its DPS, damage type mix, Threat and what you picked up there
 - Lanes page puts every source in its own lane on one timeline, so you can trace a spike back to what caused it
 - Dive Stats page
   - Damage taken, healing (and how much was Life Regen), damage mitigated by Armor and Dodge, how many hits you dodged, lowest health
   - Biggest hit you dealt and biggest hit you took, with what did it, and total overkill damage
-  - How long the final boss took to kill
-  - Who hurt you the most, by enemy type
+  - How long the final boss took to kill, from your first hit on it
+  - Who hurt you the most, by enemy type, plus enemy projectiles, explosions, Ground Zones and status effects
   - Lootbugs killed, Exploders baited into going off without hurting you, Gold and Nitra interest paid at the Drop Pod
   - Health over the whole run on one graph
-- The header shows the mission, hazard level, biome and how the run ended
+- The header shows the mission, Hazard level, biome and how the run ended
 - Controls
   - Tab or 1, 2, 3 switches page, Older and Newer (or Left and Right) change run, Up and Down change graph
   - Runs are numbered oldest first, so the latest is "Run N / N"
-  - Mouse wheel zooms the graph, click a depth to zoom to it, Home resets
+  - Mouse wheel zooms the graph, click a Depth to zoom to it, Home resets
   - Escape or F8 closes it
 - Runs are saved as small files on your PC, the last 50 by default. Nothing is uploaded anywhere.
 
@@ -58,7 +58,7 @@ Read only. It doesn't change any game values, so achievements should still work.
 - Review key, opening the review automatically, how many runs to keep
 
 ## Known issues
-- Built and tested in single player. Co-op mods aren't tested and only your own damage is tracked.
+- Built and tested in single player. Co-op mods are not tested and only your own damage is tracked.
 - Environment damage counts toward the run total, so the mod's total can be a bit higher than the game's
 - Runs saved before 0.5.13 have no Dive Stats
 - A big game update can break it until we put out a fix
@@ -72,7 +72,7 @@ Read only. It doesn't change any game values, so achievements should still work.
 - For anything about a run's numbers, attach that run's file too
   - The newest run-....json in %USERPROFILE%\AppData\LocalLow\Funday Games\DRG Survivor\DamageTracker\runs
 - Say which mod version, the mission and biome, what happened and what you expected
-- LogOutput.log has your Windows user name in a file path and ErrorLog.log has your Steam ID. Remove them before posting if you'd rather keep them private.
+- LogOutput.log has your Windows user name in a file path and ErrorLog.log has your Steam ID. Remove them before posting if you would rather keep them private.
 
 ## Source
 - Code, issues and build notes: https://github.com/SpecialChurch/DRGSurvivor-DamageTracker

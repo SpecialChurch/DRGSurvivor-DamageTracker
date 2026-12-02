@@ -92,7 +92,7 @@ namespace DamageTracker
 
         private static void Start()
         {
-            // Start is kept in UTC, so a shared run file doesn't carry the player's time zone. Id stays local, for the file name.
+            // Start is kept in UTC, so a shared run file does not carry the player's time zone. Id stays local, for the file name.
             Run = new Run { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Start = DateTime.UtcNow, Stats = new RunStats() };
             Array.Clear(Cat, 0, Cat.Length);
             Array.Clear(CatSum, 0, CatSum.Length);
@@ -119,7 +119,9 @@ namespace DamageTracker
             pairedByType = pairedExact = 0;
             CurThreat = 0;
             SpreadDepth = 0;
-            bossPtr = IntPtr.Zero;
+            bossLive.Clear();
+            bossFight = null;
+            bossHit = false;
             untracked = null;
             CtxByName.Clear();
             ZoneOwner.Clear();
@@ -350,6 +352,7 @@ namespace DamageTracker
             if (i >= HitStack.Length) return;
             HitStack[i] = default;
             if (Run == null || e == null) return;
+            if (!bossHit && bossFight != null && bossLive.Contains(e.Pointer)) BossHit();
             string who = Attacker(by);
             if (who != null && who.Length == 0)
             {
@@ -409,6 +412,7 @@ namespace DamageTracker
         {
             if (Run == null || e == null) return;
             CountKill(e);
+            if (bossLive.Count > 0) BossDied(e);
             if (overkill > 0) Run.Stats.Overkill += overkill;
             long hp;
             try { hp = e.CurrentHP; } catch (Exception) { return; }
@@ -676,9 +680,9 @@ namespace DamageTracker
         }
 
         // A hit on the player, from just before the game handles it. Ok is false when there is nothing to measure.
-        public struct PlayerHit { public bool Ok, Raw; public long Hp, Dmg; public EDamageSource Src; public Entity By; }
+        public struct PlayerHit { public bool Ok, Raw; public long Hp, Dmg; public EDamageSource Src; public EDamageType Type; public Entity By; }
 
-        public static PlayerHit PlayerHitStart(Player p, long dmg, EDamageSource src, Entity by, bool ignoreReduction)
+        public static PlayerHit PlayerHitStart(Player p, long dmg, EDamageType type, EDamageSource src, Entity by, bool ignoreReduction)
         {
             var h = new PlayerHit();
             if (Run == null || p == null) return h;
@@ -687,6 +691,7 @@ namespace DamageTracker
             playerHits++;
             h.Dmg = dmg;
             h.Src = src;
+            h.Type = type;
             h.By = by;
             h.Raw = ignoreReduction;
             return h;
@@ -694,7 +699,7 @@ namespace DamageTracker
 
         // Health lost is damage taken. Whatever the hit would have done past that, with the player still alive, is what
         // armor took off. A hit the game reports as dodged (see Dodged) counts as dodge damage instead. Hits that take no
-        // health and weren't dodged (the grace period after a hit, or the game making the player invulnerable) count for
+        // health and were not dodged (the grace period after a hit, or the game making the player invulnerable) count for
         // nothing.
         public static void PlayerHitEnd(Player p, PlayerHit h, bool result)
         {
@@ -715,7 +720,9 @@ namespace DamageTracker
                 if (hpFrac < st.LowHp) { st.LowHp = hpFrac; st.LowHpAt = Clock; }
                 st.HitsTaken++;
                 st.Taken += lost;
-                string who = HurtBy(h.By, h.Src);
+                string who = HurtBy(h.By, h.Src, h.Type);
+                // an explosion with no attacker right after an exploder went off is that exploder's blast
+                if (h.By == null && h.Src == EDamageSource.EXPLOSION) { Expire(); if (OffAt.Count > 0) who = Names.Family(EKillScoreFamily.EXPLODER) ?? who; }
                 st.TakenBy.TryGetValue(who, out var v);
                 st.TakenBy[who] = v + lost;
                 if (lost > st.BigTaken) { st.BigTaken = lost; st.BigTakenBy = who; st.BigTakenAt = Clock; }
@@ -754,8 +761,10 @@ namespace DamageTracker
             if (playerHits == 0) dodgedInHit = false;
         }
 
-        // Who a hit on the player came from: the enemy family, as the game's kill counts name it, or the map.
-        private static string HurtBy(Entity by, EDamageSource src)
+        // Who a hit on the player came from: the enemy family, as the game's kill counts name it, or the map. A hit with
+        // no attacker named by the game is named by what it was: an enemy projectile, an explosion, a Ground Zone or a
+        // status effect. Up to 0.5.12 those all went under "Other".
+        private static string HurtBy(Entity by, EDamageSource src, EDamageType type)
         {
             if (by != null)
             {
@@ -766,7 +775,23 @@ namespace DamageTracker
                 }
                 catch (Exception) { }
             }
-            return HazardName(src) ?? "Other";
+            var n = HazardName(src);
+            if (n != null) return n;
+            switch (src)
+            {
+                case EDamageSource.PROJECTILE: return "Enemy Projectiles";
+                case EDamageSource.EXPLOSION: return "Explosions";
+                case EDamageSource.GROUNDZONE: return "Ground Zones";
+                case EDamageSource.STATUSEFFECT:
+                    switch (Names.Dmg(type))
+                    {
+                        case 2: return Names.Status[3];   // Burn
+                        case 3: return Names.Status[5];   // Corrode
+                        case 5: return Names.Status[4];   // Shock
+                        default: return "Status Effects";
+                    }
+            }
+            return "Other";
         }
 
         // The player's health as a share of max, as of the last hit or heal, for the timeline samples.
@@ -1402,27 +1427,48 @@ namespace DamageTracker
             }
         }
 
-        // Boss tracking for the milestones: remember who spawned, then notice when it dies.
-        private static IntPtr bossPtr;
+        // Boss fights for Dive Stats and the timeline. The game names every boss of a stage in one spawn event (the
+        // Dreadnought Twins come as two), so a fight ends when the last of them dies (seen in Killed, from Enemy.Die). The
+        // spawn comes the moment the Depth starts, so the time runs from the first hit on any of them, or from the spawn
+        // when none landed. Up to 0.5.12 the spawn event was read as a single enemy, which it never is, so no fight was
+        // ever recorded.
+        private static readonly HashSet<IntPtr> bossLive = new();
+        private static BossFight bossFight;
+        private static bool bossHit;
 
-        public static void BossSpawnedBy(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase o)
+        public static void BossesSpawned(StageBossSpawnArgs a)
         {
-            if (o == null || Run == null) return;
-            var en = o.TryCast<EnemySpawnArgs>()?.Enemy ?? o.TryCast<Enemy>();
-            if (en == null) return;
-            bossPtr = en.Pointer;
-            Run.Stats.Bosses.Add(new BossFight { Depth = Math.Max(0, depth), Start = Clock });
-            Hooks.EnsureEnemyDeath();
+            if (Run == null || a == null) return;
+            var list = a.Bosses;
+            if (list == null) return;
+            int added = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var en = list[i];
+                if (en != null && bossLive.Add(en.Pointer)) added++;
+            }
+            if (added == 0) return;
+            if (bossFight == null || bossFight.End >= 0)
+            {
+                bossFight = new BossFight { Depth = Math.Max(0, depth), Start = Clock };
+                bossHit = false;
+                Run.Stats.Bosses.Add(bossFight);
+            }
+            LogOnce("boss-spawn", "Boss spawned: " + added + " in the spawn event");
         }
 
-        public static void EnemyDied(EnemyDeathArgs a)
+        private static void BossHit()
         {
-            if (bossPtr == IntPtr.Zero) return;
-            var en = a.Enemy;
-            if (en == null || en.Pointer != bossPtr) return;
-            bossPtr = IntPtr.Zero;
-            var b = Run?.Stats.Bosses;
-            if (b != null && b.Count > 0 && b[b.Count - 1].End < 0) b[b.Count - 1].End = Clock;
+            bossHit = true;
+            bossFight.Start = Clock;
+            bossFight.Depth = Math.Max(0, depth);
+        }
+
+        private static void BossDied(Enemy e)
+        {
+            if (!bossLive.Remove(e.Pointer) || bossLive.Count > 0 || bossFight == null) return;
+            bossFight.End = Clock;
+            bossFight.Depth = Math.Max(0, depth);
             Event("boss", "Boss Killed");
         }
 
