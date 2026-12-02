@@ -1,12 +1,12 @@
 // Authors: Turtle-12 & SlyVitality
-// Borrows the game's own fonts for the IMGUI text. The game's files hold Rift Soft Bold (its headline face) and Acumin
-// Pro Condensed as Unity fonts, but they only count once the game has loaded them, and 0.5.1 never saw them loaded: its
-// one search window closed two minutes after launch. The game draws its own text with TextMeshPro, whose font assets can
-// point back at the source font, so those are checked too. Until either turns up, the Unity default is used.
+// Borrows the game's own fonts for the IMGUI text: Rift Soft Bold (its headline face) and Acumin Pro Condensed. Both
+// sit in the game's Resources as "Fonts & Materials/Rift_Soft_Bold" and "Fonts & Materials/AcuminProCondensed", Unity
+// fonts with their font data inside (game 1.2.4p), so they are loaded from there once, on the first Update.
 //
-// Each game state (menu, run, end screen) gets three searches, 3, 15 and 45 seconds after it starts. With the debug log
-// on, the first search in each state lists every font and TextMeshPro font asset that is loaded, so a missing font can be
-// tracked down from the log.
+// Before 0.5.14 the mod only searched for them among loaded objects, and the game never loads them itself (it draws its
+// text with TextMeshPro assets that keep no source font), so UseGameFonts did nothing. That search still runs when the
+// direct load fails: each game state (menu, run, end screen) gets three, 3, 15 and 45 seconds after it starts. With the
+// debug log on, the first search in each state lists every font and TextMeshPro font asset that is loaded.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -24,7 +24,9 @@ namespace DamageTracker
         private static EGameState state;
         private static float stateAt;
         private static int searches;
-        private static bool tmpBroken, sourceBroken;
+        private static bool tmpBroken, sourceBroken, loadTried;
+
+        private const string HeadPath = "Fonts & Materials/Rift_Soft_Bold", BodyPath = "Fonts & Materials/AcuminProCondensed";
 
         public static int Version;   // bumps when a font is found or lost, so text styles rebuild
 
@@ -35,6 +37,7 @@ namespace DamageTracker
         public static void Tick()
         {
             if (!Settings.UseGameFonts.Value) return;
+            if (!loadTried) { loadTried = true; LoadDirect(); }
             if (head != null && body != null)
             {
                 if (Alive()) return;
@@ -50,6 +53,23 @@ namespace DamageTracker
                 searches = Delays.Length;
                 Plugin.L.LogWarning("Could not look up the game fonts in " + s + ": " + e.Message);
             }
+        }
+
+        private static void LoadDirect()
+        {
+            try { LoadInner(); }
+            catch (Exception e) { Plugin.L.LogInfo("Could not load the game fonts from Resources, searching for them instead: " + e.GetType().Name + ": " + e.Message); }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void LoadInner()
+        {
+            var type = Il2CppType.Of<Font>();
+            var h = Resources.Load(HeadPath, type);
+            if (h != null) Consider(h.TryCast<Font>(), h.name, "Resources");
+            var b = Resources.Load(BodyPath, type);
+            if (b != null) Consider(b.TryCast<Font>(), b.name, "Resources");
+            if (h == null || b == null) Plugin.L.LogInfo("Game fonts missing from Resources:" + (h == null ? " " + HeadPath : "") + (b == null ? " " + BodyPath : ""));
         }
 
         // "Rift_Soft_Bold", "RiftSoft-Bold" and the like all count.
@@ -160,6 +180,7 @@ namespace DamageTracker
             if (head == null && body == null) return;
             head = body = null;
             searches = 0;
+            loadTried = false;
             stateAt = Time.unscaledTime;
             Version++;
             Plugin.L.LogWarning("Game fonts were lost, using the Unity default until they are found again.");

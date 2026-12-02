@@ -1,3 +1,14 @@
+## 0.5.14 (unreleased)
+- Run Review filter: All Sources, Player Only, or a switch for each kind of source. P switches Player Only on and off.
+  - Player Only leaves out exploders, biome hazards, pods and hits with no known source
+- Tooltips show full numbers, so hovering a short number like 31M shows every digit
+- The Run Review uses the game's holo map background once the game has loaded it
+- New Opacity setting fades the whole meter, and BackgroundOpacity at 1 is solid
+- New DebugOverlay setting shows frame timing in the top right corner
+- UseGameFonts now does what it says: Rift Soft for headers and Acumin Pro for everything else
+- Fixes
+  - The lock sat outside the meter and disappeared before the mouse got to it. It now sits in the header whenever the meter can be moved.
+
 ## 0.5.13 (2026-12-02)
 - New Dive Stats page in the Run Review
   - Damage Taken, Healed, Mitigated by Armor and Dodge, Dodges, Biggest Hit Taken and Lowest Health

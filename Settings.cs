@@ -14,10 +14,10 @@ namespace DamageTracker
         private const string General = "1 General", Layout = "2 Layout", Columns = "3 Columns",
             Text = "4 Text", Status = "5 Status", History = "6 History";
 
-        public static ConfigEntry<bool> Enabled, HideWhenPaused, ShowInShop, DebugLog;
+        public static ConfigEntry<bool> Enabled, HideWhenPaused, ShowInShop, DebugLog, DebugOverlay;
         public static ConfigEntry<string> ReviewKey;
 
-        public static ConfigEntry<float> AnchorX, AnchorY, Scale, BackgroundOpacity, MinPercent;
+        public static ConfigEntry<float> AnchorX, AnchorY, Scale, Opacity, BackgroundOpacity, MinPercent;
         public static ConfigEntry<int> PanelWidth, BarHeight, RowGap, MaxRows;
         public static ConfigEntry<string> SortBy, BarBasis;
         public static ConfigEntry<bool> Locked;
@@ -45,17 +45,19 @@ namespace DamageTracker
                 new AcceptableValueList<string>("F6", "F7", "F8", "F9", "F10", "F11", "F12", "Home", "End", "Insert", "Delete"));
             // Off for new installs. BepInEx keeps the value already in an existing config file, so this only changes new ones.
             DebugLog = Add(c, General, "DebugLog", false, "Writes extra detail to the BepInEx log (LogOutput.log). Turn this on when sending a bug report.");
+            DebugOverlay = Add(c, General, "DebugOverlay", false, "Shows frame timing in the top right corner: FPS, how much of each frame the mod uses, hooks per frame, hitches and memory.");
 
             AnchorX = Add(c, Layout, "AnchorX", 0.015f, "Horizontal position of the meter. 0 is the left edge of the screen and 1 is the right. Dragging the meter while paused also sets this.", new AcceptableValueRange<float>(0f, 1f));
             AnchorY = Add(c, Layout, "AnchorY", 0.26f, "Vertical position of the meter. 0 is the top edge of the screen and 1 is the bottom. Dragging the meter while paused also sets this.", new AcceptableValueRange<float>(0f, 1f));
-            Locked = Add(c, Layout, "Locked", false, "Locks the meter so it cannot be repositioned by dragging. The lock icon next to the meter while paused does the same.");
+            Locked = Add(c, Layout, "Locked", false, "Locks the meter so it cannot be repositioned by dragging. The lock in the meter header while paused or in the shop does the same.");
             Scale = Add(c, Layout, "Scale", 1f, "Scales the size of the whole meter.", new AcceptableValueRange<float>(0.5f, 3f));
             PanelWidth = Add(c, Layout, "PanelWidth", 440, "Width of the meter in pixels, before Scale is applied.", new AcceptableValueRange<int>(240, 900));
             BarHeight = Add(c, Layout, "BarHeight", 24, "Height of each bar in pixels.", new AcceptableValueRange<int>(14, 48));
             RowGap = Add(c, Layout, "RowGap", 2, "Space between bars in pixels.", new AcceptableValueRange<int>(0, 12));
             MaxRows = Add(c, Layout, "MaxRows", 10, "The most damage sources shown at once.", new AcceptableValueRange<int>(1, 24));
             MinPercent = Add(c, Layout, "MinPercent", 0f, "Hides damage sources below this percent of all damage. At 0, every source shows until MaxRows is reached.", new AcceptableValueRange<float>(0f, 20f));
-            BackgroundOpacity = Add(c, Layout, "BackgroundOpacity", 0.35f, "How dark the background behind the meter is.", new AcceptableValueRange<float>(0f, 1f));
+            Opacity = Add(c, Layout, "Opacity", 1f, "Opacity of the whole meter: bars, text, icons and background.", new AcceptableValueRange<float>(0.1f, 1f));
+            BackgroundOpacity = Add(c, Layout, "BackgroundOpacity", 0.35f, "How dark the background behind the meter is. At 1 it is solid.", new AcceptableValueRange<float>(0f, 1f));
             SortBy = Add(c, Layout, "SortOrder", "DPS", "Sorts the damage bars by DPS or by total damage.", new AcceptableValueList<string>("DPS", "Total"));
             BarBasis = Add(c, Layout, "BarBasis", "Top source", "Top source scales every bar against the biggest source. Share of total scales each bar to its share of all damage.",
                 new AcceptableValueList<string>("Top source", "Share of total"));
@@ -76,7 +78,7 @@ namespace DamageTracker
             BodyColor = Add(c, Text, "BodyColor", "#FFFFFF", "Color of the source names, as a hex code.");
             NumberColor = Add(c, Text, "NumberColor", "#FFE08A", "Color of the numbers, as a hex code.");
             HeaderColor = Add(c, Text, "HeaderColor", "#FFB000", "Color of the column names, as a hex code.");
-            UseGameFonts = Add(c, Text, "UseGameFonts", true, "Uses the game's own fonts once they have loaded. Turning this off uses Unity's default font.");
+            UseGameFonts = Add(c, Text, "UseGameFonts", true, "Uses the game's own fonts, Rift Soft for headers and Acumin Pro for everything else. Turning this off uses Unity's default font.");
 
             ShowStatus = Add(c, Status, "ShowStatus", true, "Shows the status panel under the damage bars, with which sources applied which status and how often.");
             ShowStatusHeader = Add(c, Status, "ShowHeader", true, "Shows the column names above the status bars.");

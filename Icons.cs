@@ -26,8 +26,9 @@ namespace DamageTracker
         Hurt, Health, Regen, Armor, Dodge, Gold, Nitra, Lock, Blast, Lootbug, Count
     }
 
-    // Game sprites used as decoration: the soft fade behind the game's HUD panels and its hazard stripe bracket.
-    internal enum Deco { Fade, Bracket, Count }
+    // Game sprites used as decoration: the soft fade behind the game's HUD panels, its hazard stripe bracket, and the holo
+    // map (contour lines on dark teal) behind its post-game screens, which the Run Review uses as its background.
+    internal enum Deco { Fade, Bracket, Holo, Count }
 
     internal sealed class Icon
     {
@@ -53,7 +54,7 @@ namespace DamageTracker
             new[] { "Icon_Damage" }, new[] { "Icon_HP" }, new[] { "Icon_HPRegen" }, new[] { "Icon_Armor" }, new[] { "Icon_Dodge" },
             new[] { "Icon_Gold_Grey" }, new[] { "Icon_Nitra_Grey" }, new[] { "Icon_Padlock-Large", "LockIcon" }, new[] { "Icon_ExplosiveDamage" }, new[] { "Icon_Swarm" }
         };
-        private static readonly string[] DecoNames = { "Gradient_HUD", "Bracket_HazardStripes" };
+        private static readonly string[] DecoNames = { "Gradient_HUD", "Bracket_HazardStripes", "BG_PostgameRewards" };
 
         private sealed class Job { public string Name; public int Slot = -1, Rank, Deco = -1; public Sprite Sprite; }
 
@@ -62,7 +63,7 @@ namespace DamageTracker
         private static readonly Dictionary<string, List<int>> Wanted = new();
         private static readonly Icon[] Game = new Icon[Slots], Custom = new Icon[Slots];
         private static readonly int[] HaveRank = new int[Slots], QueuedRank = new int[Slots];
-        private static readonly Texture2D[] Decos = new Texture2D[(int)Deco.Count];
+        private static readonly Texture[] Decos = new Texture[(int)Deco.Count];
         private static readonly bool[] DecoQueued = new bool[(int)Deco.Count];
         private static readonly Dictionary<string, Icon> Named = new();
         private static readonly HashSet<string> Asked = new();
@@ -107,7 +108,7 @@ namespace DamageTracker
             }
         }
 
-        public static Texture2D DecoTex(Deco d) => Decos[(int)d];
+        public static Texture DecoTex(Deco d) => Decos[(int)d];
 
         // A weapon or artifact icon from its own data. Called when a source first appears; the copy happens in Pump.
         public static void Remember(string name, Sprite sprite)
@@ -185,7 +186,8 @@ namespace DamageTracker
         {
             if (j.Deco >= 0)
             {
-                var tex = Bake(j.Sprite, true);
+                // The holo map is a full 1920 x 1080 picture: copied on the card, at its own size.
+                Texture tex = j.Deco == (int)Deco.Holo ? BakeOnCard(j.Sprite, 2048) : Bake(j.Sprite, true);
                 if (tex != null) { Decos[j.Deco] = tex; Plugin.L.LogInfo("HUD decoration " + (Deco)j.Deco + " = sprite " + j.Sprite.name); }
                 return;
             }
@@ -205,7 +207,7 @@ namespace DamageTracker
         // A weapon or artifact icon, picked up during a run. It is copied on the graphics card only, into a render texture
         // the mod keeps, and stays in the game's colors. Reading the pixels back to make a grey copy, as Bake does, waits for
         // the card to catch up: that showed in 0.5.1 as a 20 to 25 ms hitch every time a weapon or artifact was picked up.
-        private static Texture BakeOnCard(Sprite sp)
+        private static Texture BakeOnCard(Sprite sp, int limit = 1024)
         {
             if (sp == null) return null;
             var tex = sp.texture;
@@ -213,7 +215,7 @@ namespace DamageTracker
             float tw = tex.width, th = tex.height;
             var tr = SpriteRect(sp, tw, th);
             int w = Mathf.RoundToInt(tr.width), h = Mathf.RoundToInt(tr.height);
-            if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null;
+            if (w <= 0 || h <= 0 || w > limit || h > limit) return null;
             var prev = RenderTexture.active;
             // Never released, so it stays this mod's texture and not part of Unity's temporary pool.
             var rt = RenderTexture.GetTemporary(new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 0, 1, RenderTextureReadWrite.Default));
@@ -291,7 +293,10 @@ namespace DamageTracker
         private static bool Done()
         {
             for (int s = 0; s < Slots; s++) if (GameNames[s].Length > 0 && QueuedRank[s] > 0) return false;
-            for (int d = 0; d < DecoQueued.Length; d++) if (!DecoQueued[d]) return false;
+            // The holo map is only loaded around the game's menus and end screen, so a run never searches for it.
+            var st = Tracker.State;
+            bool menus = st == EGameState.MENU || st == EGameState.ENDSCREEN;
+            for (int d = 0; d < DecoQueued.Length; d++) if (!DecoQueued[d] && (d != (int)Deco.Holo || menus)) return false;
             return true;
         }
 

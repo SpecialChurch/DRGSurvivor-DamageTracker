@@ -309,6 +309,9 @@ namespace DamageTracker
             return v.ToString("0.00e+0", Inv);
         }
 
+        // Every digit, with commas: 1,234,567,890. Tooltips use it, so hovering a short number shows the whole value.
+        public static string Full(double v) => double.IsNaN(v) || double.IsInfinity(v) ? "0" : Math.Round(v).ToString("N0", Inv);
+
         // Short form for axes and tight spots: 950, 1.2K, 24K, 3.4M, 18M.
         public static string Short(double v)
         {

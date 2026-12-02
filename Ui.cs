@@ -54,9 +54,14 @@ namespace DamageTracker
         // argument versions are gone from game 1.2.4p.
         public static void Tex(Rect r, Texture t) => GUI.DrawTexture(r, t, ScaleMode.StretchToFill, true, 0f);
 
+        // The whole meter's Opacity setting while the meter draws, 1 everywhere else. Colored fills and GL shapes take it
+        // from here; plain textures, icons and text take it from GUI.color, which the meter sets to the same alpha.
+        public static float Alpha = 1f;
+
         public static void Tex(Rect r, Texture t, Color c)
         {
             var old = GUI.color;
+            c.a *= Alpha;
             GUI.color = c;
             Tex(r, t);
             GUI.color = old;
@@ -65,6 +70,7 @@ namespace DamageTracker
         public static void Fill(Rect r, Color c)
         {
             var old = GUI.color;
+            c.a *= Alpha;
             GUI.color = c;
             Tex(r, Texture2D.whiteTexture);
             GUI.color = old;
@@ -235,6 +241,7 @@ namespace DamageTracker
             float len = d.magnitude;
             if (len < 0.001f) return;
             var n = new Vector2(-d.y, d.x) * (w * 0.5f / len);
+            c.a *= Alpha;
             GL.Color(c);
             GL.Vertex3(a.x + n.x, a.y + n.y, 0f);
             GL.Vertex3(a.x - n.x, a.y - n.y, 0f);
@@ -245,6 +252,7 @@ namespace DamageTracker
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void GlQuad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color col)
         {
+            col.a *= Alpha;
             GL.Color(col);
             GL.Vertex3(a.x, a.y, 0f);
             GL.Vertex3(b.x, b.y, 0f);
@@ -382,6 +390,7 @@ namespace DamageTracker
         public static void Recover()
         {
             GUI.matrix = Matrix4x4.identity;
+            Alpha = 1f;
             GUI.color = Color.white;
             GUI.contentColor = Color.white;
         }

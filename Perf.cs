@@ -1,6 +1,7 @@
 // Authors: Turtle-12 & SlyVitality
 // Cheap timing for the hot paths so the log shows where time goes, and error counting so a failing
-// draw path logs a few lines instead of thousands. Timing only runs while DebugLog is on.
+// draw path logs a few lines instead of thousands. Timing only runs while DebugLog or DebugOverlay is on, and only
+// DebugLog writes to the log. DebugOverlay shows the same timing in the top right corner, see DebugOverlay below.
 //
 //   SLOW <section>   a single call took over 6 ms
 //   FRAME            a whole frame took over 50 ms, with how much of it was this mod, how many of our hooks ran in it,
@@ -23,10 +24,12 @@ namespace DamageTracker
 
     internal static class Perf
     {
-        public static bool On;
+        public static bool On;    // timing on: DebugLog or DebugOverlay
+        public static bool Log;   // DebugLog: SLOW and FRAME lines in the log
         public static int FrameHooks;   // hook calls since the last frame, counted always (one add per call)
 
         private static readonly long[] Calls = new long[(int)Sec.Count], Sum = new long[(int)Sec.Count], Max = new long[(int)Sec.Count];
+        public static readonly long[] Win = new long[(int)Sec.Count];   // per section since the overlay last read it
         public static readonly double Ms = 1000.0 / Stopwatch.Frequency;
         private static long frameSum, frameTop, heapBefore;
         private static Sec frameSec;
@@ -47,10 +50,11 @@ namespace DamageTracker
             if (s >= Sec.Damage && s <= Sec.Hit) FrameHooks++;
             Calls[i]++;
             Sum[i] += d;
+            Win[i] += d;
             if (d > Max[i]) Max[i] = d;
             frameSum += d;
             if (d > frameTop) { frameTop = d; frameSec = s; }
-            if (d * Ms > 6.0 && slow < 40)
+            if (Log && d * Ms > 6.0 && slow < 40)
             {
                 slow++;
                 Plugin.L.LogInfo("SLOW " + s + " " + (d * Ms).ToString("0.0") + " ms, state " + Tracker.State + ", t=" + Tracker.Clock.ToString("0.0") + Recent());
@@ -66,6 +70,7 @@ namespace DamageTracker
             int i = (int)s;
             Calls[i]++;
             Sum[i] += d;
+            Win[i] += d;
             if (d > Max[i]) Max[i] = d;
         }
 
@@ -80,7 +85,7 @@ namespace DamageTracker
         private static string Recent() => Time.unscaledTime - noteAt < 2f ? ", just after: " + note : "";
 
         // Bytes in use on the game's own heap. A drop from one frame to the next means the game's collector ran.
-        private static long GameHeap()
+        public static long GameHeap()
         {
             if (heapBroken) return 0;
             try { return IL2CPP.il2cpp_gc_get_used_size(); }
@@ -104,6 +109,7 @@ namespace DamageTracker
             bool inRun = state == EGameState.CORE_INTRO || state == EGameState.CORE || state == EGameState.ENDSCREEN;
             if (hooks > maxHooks && state == EGameState.CORE) maxHooks = hooks;
 
+            DebugOverlay.Frame(dt, frameSum * Ms, hooks, state == EGameState.CORE && dt > 0.05f);
             if (dt > 0.05f && inRun)
             {
                 if (state == EGameState.CORE)
@@ -112,7 +118,7 @@ namespace DamageTracker
                     if (gameGc) hitchesGc++;
                     if (frameSum * Ms > dt * 1000f * 0.25f) hitchesMod++;
                 }
-                if (spikes < 60)
+                if (Log && spikes < 60)
                 {
                     spikes++;
                     var sb = new StringBuilder("FRAME ");
@@ -151,6 +157,78 @@ namespace DamageTracker
             }
             hitches = hitchesGc = hitchesMod = maxHooks = 0;
             return sb.ToString();
+        }
+    }
+
+    // Frame timing in the top right corner while DebugOverlay is on. The numbers are averaged over half a second and the
+    // text is rebuilt only then, so the overlay itself costs a few labels a frame.
+    //
+    //   FPS              frames per second, with the average frame time
+    //   Slowest Frame    the longest frame in the last half second
+    //   Mod Time         time spent in this mod per frame, and its share of the frame
+    //   Meter, Review, Tracking   where the mod time went: drawing the meter, drawing the Run Review, and the hooks
+    //   Hooks per Frame  how many of our hooks ran per frame on average
+    //   Hitches          frames over 50 ms during this run, and the longest one
+    //   Game Heap, Mod Heap   memory in use on the game's heap and in the mod's .NET heap
+    internal static class DebugOverlay
+    {
+        private static int frames, hookSum, hitches;
+        private static double dtSum, dtMax, modSum, worstHitch;
+        private static float nextText;
+        private static object run;
+        private static string text = "";
+
+        public static void Frame(float dt, double modMs, int hooks, bool hitch)
+        {
+            if (!Settings.DebugOverlay.Value) return;
+            if (!ReferenceEquals(run, Tracker.Run)) { run = Tracker.Run; hitches = 0; worstHitch = 0; }
+            if (hitch) { hitches++; if (dt * 1000.0 > worstHitch) worstHitch = dt * 1000.0; }
+            frames++;
+            dtSum += dt;
+            if (dt > dtMax) dtMax = dt;
+            modSum += modMs;
+            hookSum += hooks;
+            if (Time.unscaledTime < nextText || frames == 0) return;
+            nextText = Time.unscaledTime + 0.5f;
+
+            double frameMs = dtSum * 1000.0 / frames, mod = modSum / frames;
+            double meter = Per(Sec.HudDraw) + Per(Sec.Rebuild), review = Per(Sec.ReviewDraw) + Per(Sec.ReviewOpen);
+            double track = Per(Sec.Tick) + Per(Sec.Damage) + Per(Sec.Status) + Per(Sec.Roll) + Per(Sec.Melee) + Per(Sec.Hit);
+            var sb = new StringBuilder(320);
+            sb.Append("FPS: ").Append((frames / Math.Max(1e-6, dtSum)).ToString("0")).Append(" (").Append(frameMs.ToString("0.0")).Append(" ms)\n");
+            sb.Append("Slowest Frame: ").Append((dtMax * 1000.0).ToString("0.0")).Append(" ms\n");
+            sb.Append("Mod Time: ").Append(mod.ToString("0.00")).Append(" ms (").Append((frameMs > 0 ? mod * 100.0 / frameMs : 0).ToString("0.0")).Append("%)\n");
+            sb.Append("Meter: ").Append(meter.ToString("0.00")).Append(" ms\n");
+            if (review > 0.005) sb.Append("Review: ").Append(review.ToString("0.00")).Append(" ms\n");
+            sb.Append("Tracking: ").Append(track.ToString("0.00")).Append(" ms\n");
+            sb.Append("Hooks per Frame: ").Append((hookSum / (double)frames).ToString("0")).Append('\n');
+            sb.Append("Hitches: ").Append(hitches);
+            if (hitches > 0) sb.Append(" (longest ").Append(worstHitch.ToString("0")).Append(" ms)");
+            sb.Append('\n');
+            long heap = Perf.GameHeap();
+            if (heap > 0) sb.Append("Game Heap: ").Append((heap / (1024.0 * 1024.0)).ToString("0")).Append(" MB\n");
+            sb.Append("Mod Heap: ").Append((GC.GetTotalMemory(false) / (1024.0 * 1024.0)).ToString("0.0")).Append(" MB\n");
+            sb.Append("State: ").Append(Tracker.State);
+            text = sb.ToString();
+
+            frames = hookSum = 0;
+            dtSum = dtMax = modSum = 0;
+            Array.Clear(Perf.Win, 0, Perf.Win.Length);
+        }
+
+        private static double Per(Sec s) => frames > 0 ? Perf.Win[(int)s] * Perf.Ms / frames : 0;
+
+        // From OnGUI, after the meter and the Run Review, so it sits on top of both.
+        public static void Draw()
+        {
+            if (!Settings.DebugOverlay.Value || Event.current.type != EventType.Repaint || text.Length == 0) return;
+            int size = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 1080f * 14f), 10, 28);
+            float lh = size + 4, w = size * 17f;
+            int lines = 1;
+            for (int i = 0; i < text.Length; i++) if (text[i] == '\n') lines++;
+            var box = new Rect(Screen.width - w - 12, 12, w, lines * lh + 10);
+            Gfx.Fill(box, new Color(0f, 0f, 0f, 0.55f));
+            Txt.Wrapped(new Rect(box.x + 8, box.y + 5, w - 16, box.height - 10), text, size, Txt.Main);
         }
     }
 

@@ -8,7 +8,7 @@
 // numbers on the right.
 //
 // Also shown in the shop between depths. While paused or in the shop the meter can be dragged anywhere, and the lock
-// next to it stops that. The game's own UI input is paused while the mouse is over the meter then, so a click on the
+// at the right end of its header stops that. The game's own UI input is paused while the mouse is over the meter then, so a click on the
 // meter never reaches a shop button behind it.
 
 using System;
@@ -86,7 +86,7 @@ namespace DamageTracker
             }
         }
 
-        // Drag the meter by any part of it; the lock beside the header turns that off. The new spot is saved on release.
+        // Drag the meter by any part of it; the lock in the header turns that off. The new spot is saved on release.
         private static void Mouse(Event e, bool idle)
         {
             if (!idle) { if (dragging) EndDrag(); return; }
@@ -347,24 +347,39 @@ namespace DamageTracker
             if (nStat > 0) h += 6 + hh + 4 + (sHead ? ch : 0) + nStat * (bh + gap) + 2;
             if (idle) h += 20;
 
-            // where the mouse can grab the meter, and the lock beside the header
-            float ls = Mathf.Round(hh * 0.8f);
-            var lockLocal = new Rect(x + w + 6, y + (hh - ls) / 2, ls, ls);
+            // where the mouse can grab the meter, and the lock at the right end of the header. The lock shows the whole time
+            // the meter can be moved, inside the panel, so the mouse never has to leave the meter to reach it (0.5.13 put it
+            // outside and only showed it on hover, so it was gone by the time the mouse got there).
+            float ls = Mathf.Round(hh * 0.8f), lp = (hh - ls) / 2;
+            var lockLocal = new Rect(x + w - ls - lp, y + lp, ls, ls);
             panelRect = new Rect((x - 4) * sc, y * sc, (w + 8) * sc, h * sc);
             lockRect = new Rect(lockLocal.x * sc, lockLocal.y * sc, ls * sc, ls * sc);
-            hovered = idle && (panelRect.Contains(mouse * sc) || (lockShown && lockRect.Contains(mouse * sc)));
-            lockShown = idle && (hovered || dragging);
+            hovered = idle && panelRect.Contains(mouse * sc);
+            lockShown = idle;
+            float subW = w * 0.65f - 8 - (lockShown ? ls + lp + 2 : 0);
 
-            // the game's HUD fade behind everything under the header, or a flat dark fill until the sprite is found
+            // The whole meter's opacity. Text and plain textures take it from GUI.color, fills and GL shapes from Gfx.Alpha.
+            var oldColor = GUI.color;
+            Gfx.Alpha = Settings.Opacity.Value;
+            GUI.color = new Color(oldColor.r, oldColor.g, oldColor.b, oldColor.a * Gfx.Alpha);
+
+            // The game's HUD fade behind everything under the header, or a flat dark fill until the sprite is found. The fade
+            // runs out to the right, so past half way on the slider a solid fill comes in under it, and at 100% the whole
+            // background is solid.
             var fade = Icons.DecoTex(Deco.Fade);
-            float a = Mathf.Clamp01(Settings.BackgroundOpacity.Value * 1.8f);
-            if (fade != null) Gfx.Tex(new Rect(x - 4, y + hh, w * 1.35f, h - hh + 4), fade, new Color(0f, 0f, 0f, a));
-            else Gfx.Fill(new Rect(x - 4, y + hh, w + 8, h - hh + 4), new Color(0f, 0f, 0f, Settings.BackgroundOpacity.Value));
+            float bo = Settings.BackgroundOpacity.Value, solid = Mathf.Clamp01((bo - 0.5f) * 2f);
+            var back = new Rect(x - 4, y + hh, w + 8, h - hh + 4);
+            if (fade != null)
+            {
+                if (solid > 0f) Gfx.Fill(back, new Color(0f, 0f, 0f, solid));
+                Gfx.Tex(new Rect(x - 4, y + hh, w * 1.35f, h - hh + 4), fade, new Color(0f, 0f, 0f, Mathf.Clamp01(bo * 1.8f)));
+            }
+            else Gfx.Fill(back, new Color(0f, 0f, 0f, bo));
 
             Bracket(x, y, hh);
             Gfx.AmberBar(new Rect(x, y, w, hh), n);
             st.Plain(new Rect(x + n + 2, y, w * 0.45f, hh), "Damage", st.HeadK);
-            st.Plain(new Rect(x + w * 0.35f, y, w * 0.65f - 8, hh), sub, st.NumK);
+            st.Plain(new Rect(x + w * 0.35f, y, subW, hh), sub, st.NumK);
             y += hh + 4;
 
             int tipKind = -1, tipId = -1;
@@ -476,8 +491,8 @@ namespace DamageTracker
             if (lockShown)
             {
                 bool lh = lockRect.Contains(mouse * sc);
-                Gfx.Fill(lockLocal, new Color(0f, 0f, 0f, lh ? 0.7f : 0.5f));
-                Gfx.Rim(lockLocal, locked ? Gfx.Amber : new Color(1f, 1f, 1f, lh ? 0.5f : 0.2f), 1f);
+                Gfx.Fill(lockLocal, new Color(0f, 0f, 0f, lh ? 0.8f : 0.6f));
+                Gfx.Rim(lockLocal, locked ? Gfx.Amber : new Color(1f, 1f, 1f, lh ? 0.6f : 0.3f), 1f);
                 float p = Mathf.Round(ls * 0.18f);
                 Icons.Draw(new Rect(lockLocal.x + p, lockLocal.y + p, ls - 2 * p, ls - 2 * p), Icons.Get(Ico.Lock), locked ? Gfx.Amber : new Color(1f, 1f, 1f, lh ? 0.9f : 0.5f), false);
                 if (lh) { tipKind = 3; tipId = 0; tipAnchor = lockLocal; }
@@ -485,6 +500,8 @@ namespace DamageTracker
 
             GUI.matrix = saved;
             st.Flush();
+            Gfx.Alpha = 1f;
+            GUI.color = oldColor;
             if (tipKind >= 0)
             {
                 var ta = new Rect(tipAnchor.x * sc, tipAnchor.y * sc, tipAnchor.width * sc, tipAnchor.height * sc);
@@ -544,11 +561,11 @@ namespace DamageTracker
                 var s = r.Src;
                 t.Title = s.Name; t.Icon = r.Chip; t.IconTint = r.Col; t.Accent = r.Col;
                 t.Sub = (s.Type >= 0 ? Names.Damage[s.Type] + " damage  ·  " : "") + KindName(s.Kind);
-                t.Row(Fmt.Num(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Full(s.Total), "Total Damage", Icons.Get(Ico.Dps), Txt.Value);
                 t.Row(Fmt.Pct(run != null && run.Total > 0 ? s.Total * 100 / run.Total : 0), "Share of All Damage", Icons.Get(Ico.Dps), Txt.Value);
-                t.Row(Fmt.Num(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
+                t.Row(Fmt.Full(s.Dps), "Average DPS", Icons.Get(Ico.Dps), Txt.Value);
                 if (s.Hits > 0) t.Row(Fmt.Pct(s.Crits * 100.0 / s.Hits) + " over " + Fmt.Num(s.Hits) + " hits", "Critical Hit Rate", Icons.Get(Ico.Crit));
-                foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Num(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
+                foreach (int k in Names.Order) if (s.Status[k] > 0) t.Row(Fmt.Full(s.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
                 if (s.Kind == Kind.Dot) t.Note = DotNote(s.Type);
                 else if (s.Kind == Kind.Hazard) EnvTip(t, s);
                 return t;
@@ -560,7 +577,7 @@ namespace DamageTracker
             t.Row(sr.Rate, "Applications per Second", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(sr.Stacks, "Applied in Total", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(sr.Pct, "Share of All Status", Icons.Get(Ico.Dps), Txt.Value);
-            foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
+            foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Full(src.Status[k]), StatusLabel(k), Icons.Status(k), Names.StatusColor[k]);
             t.Note = (byRate ? "Bar length is scaled to applications per second." : "Bar length is scaled to total applications.") + " Burn, Corrode and Shock count stacks, Slow counts each hit that applies it (enemies already slowed included), and Freeze counts each enemy frozen.";
             return t;
         }
@@ -575,7 +592,7 @@ namespace DamageTracker
                 PartList.Clear();
                 foreach (var p in s.Parts) if (p.Value >= 1) PartList.Add(p);
                 PartList.Sort((a, b) => b.Value.CompareTo(a.Value));
-                foreach (var p in PartList) t.Row(Fmt.Num(p.Value), p.Key, ChipIcon(s), Txt.Dim);
+                foreach (var p in PartList) t.Row(Fmt.Full(p.Value), p.Key, ChipIcon(s), Txt.Dim);
             }
             switch (s.Name)
             {

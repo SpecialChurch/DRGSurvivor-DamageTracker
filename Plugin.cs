@@ -46,7 +46,8 @@ namespace DamageTracker
 
         private void Update()
         {
-            Perf.On = Settings.DebugLog.Value;
+            Perf.Log = Settings.DebugLog.Value;
+            Perf.On = Perf.Log || Settings.DebugOverlay.Value;
             Perf.Frame(Time.unscaledDeltaTime);
             long t = Perf.T();
             Tracker.Tick(Time.deltaTime);
@@ -78,6 +79,7 @@ namespace DamageTracker
                 try { Review.OnGUI(); }
                 catch (Exception e) { Guard.Fail("Review", e); Recover(e); Review.Abort(); reviewOff = now + 2f; }
             }
+            try { DebugOverlay.Draw(); } catch (Exception e) { Guard.Fail("Debug overlay", e); Recover(e); }
         }
 
         private static void Recover(Exception e)
