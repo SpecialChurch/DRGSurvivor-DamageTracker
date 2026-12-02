@@ -16,7 +16,7 @@ namespace DamageTracker
     {
         public const string Guid = "turtle12.drgsurvivor.damagetracker";
         public const string Name = "DamageTracker";
-        public const string Version = "0.5.13";
+        public const string Version = "0.5.14";
 
         internal static BepInEx.Logging.ManualLogSource L;
 
@@ -51,6 +51,7 @@ namespace DamageTracker
             Perf.Frame(Time.unscaledDeltaTime);
             long t = Perf.T();
             Tracker.PollState();
+            Review.PollKeys();
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
             Icons.Pump();

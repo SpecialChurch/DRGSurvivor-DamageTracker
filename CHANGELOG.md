@@ -1,4 +1,4 @@
-## 0.5.14 (unreleased)
+## 0.5.14 (2026-12-02)
 - Run Review filter: All Sources, Player Only, or a switch for each kind of source. P switches Player Only on and off.
   - Player Only leaves out exploders, biome hazards, pods and hits with no known source
 - Tooltips show full numbers, so hovering a short number like 31M shows every digit
@@ -12,6 +12,7 @@
   - The lock sat outside the meter and disappeared before the mouse got to it. It now sits in the header whenever the meter can be moved.
   - The meter never showed in the shop. The mod missed the game switching to the shop, and now reads the game's state every frame.
   - Exploder blasts that hit you were not counted in Caught You in the Blast
+  - F8 could do nothing in the main menu. The Run Review now reads its keys from the game's input too.
   - Tooltip labels wrapped while there was room, and the Run Review header chips let long text run past their edges
 
 ## 0.5.13 (2026-12-02)
