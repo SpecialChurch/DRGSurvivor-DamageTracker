@@ -555,7 +555,7 @@ namespace DamageTracker
             t.Row(sr.Rate, "applications per second", Icons.Get(Ico.Dps), Txt.Value);
             t.Row(sr.Stacks, "applied in total, " + sr.Pct + " of all", Icons.Get(Ico.Dps), Txt.Value);
             foreach (int k in Names.Order) if (src.Status[k] > 0) t.Row(Fmt.Num(src.Status[k]), k == 6 ? "enemies frozen" : k == 1 ? "hits that applied Slow" : Names.Status[k] + " stacks", Icons.Status(k), Names.StatusColor[k]);
-            t.Note = (byRate ? "Bar length is scaled to applications per second." : "Bar length is scaled to total applications.") + " Burn, Corrode and Shock count stacks, Slow counts each hit that applies it, and Freeze counts each enemy frozen.";
+            t.Note = (byRate ? "Bar length is scaled to applications per second." : "Bar length is scaled to total applications.") + " Burn, Corrode and Shock count stacks, Slow counts each hit that applies it (enemies already slowed included), and Freeze counts each enemy frozen.";
             return t;
         }
 
@@ -577,7 +577,7 @@ namespace DamageTracker
                 case "Biome Hazards": t.Note = "Damage dealt to enemies by triggered or passive biome hazards: explosive plants, explosive spores, green icicles, sand twisters, lava, Red Vines, falling rocks and more."; break;
                 case "Supply Pod": t.Note = "Damage dealt by the impact of Supply Pods when landing. Brood Harvest's exchange pods count too."; break;
                 case "Drop Pod": t.Note = "Damage dealt by the impact of the Drop Pod when landing."; break;
-                case "Bobby": t.Note = "Damage dealt to enemies by Bobby during Escort Duty."; break;
+                case "B0b-33": t.Note = "Damage dealt to enemies by B0b-33, the drilldozer, during Escort Duty."; break;
                 default: t.Note = "Damage dealt to enemies that no weapon or artifact gets credit for. Turn on DebugLog in the settings to log where it came from."; break;
             }
             t.Note += " It counts toward the run total here, but the game's own end screen leaves it out.";

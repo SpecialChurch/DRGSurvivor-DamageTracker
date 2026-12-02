@@ -652,8 +652,8 @@ namespace DamageTracker
         // Things a mission brings in that can hurt enemies, found by search so new ones are picked up too:
         //   - every pod that lands: any MonoBehaviour whose class name ends in "Pod" (the supply pod, the exchange pod Brood
         //     Harvest calls in, the drop pod, and whatever a later update adds), through its methods with "Land" in the name,
-        //   - Bobby, the Escort mission's drill: everything its classes run, and the mission handlers' coroutines named
-        //     after it (its explosion at the end).
+        //   - B0b-33, Escort Duty's drilldozer (Bobby in the game's class names): everything its classes run, and the
+        //     mission handlers' coroutines named after it (its explosion at the end).
         // While one's code runs, hits on enemies that are not the player's and enemies killed outright go to a part named
         // after its class, on the row Tracker.EnvGroup picks. 0.5.9 only hooked the supply pod: a Brood Harvest run had
         // 416,813 damage on plain Environment, in jumps a few seconds after each objective (the drop pod landing, most
@@ -664,7 +664,7 @@ namespace DamageTracker
             private static List<MethodBase> landings, rest;
 
             // A pod's own landing method (HandleLanding, OnLand) also puts the landing on the review's timeline; the
-            // callbacks it sets up (the compiler's b__ methods) and Bobby's code only name damage.
+            // callbacks it sets up (the compiler's b__ methods) and B0b-33's code only name damage.
             public static List<MethodBase> Landings() { Search(); return landings; }
             public static List<MethodBase> Targets() { Search(); return rest; }
             public static string Of(object o) => NameFrom(NameOf, o);
@@ -694,7 +694,7 @@ namespace DamageTracker
                     }
                     else if (t.Name.StartsWith("Bobby"))
                     {
-                        string name = Words(t.Name);
+                        string name = Names.Game(Words(t.Name));
                         if (!families.Contains("Bobby")) families.Add("Bobby");
                         foreach (var m in AccessTools.GetDeclaredMethods(t))
                         {
@@ -714,7 +714,7 @@ namespace DamageTracker
                     foreach (var f in families)
                         foreach (var mn in Coroutines(t, new[] { f }))
                         {
-                            if (NativeCode.Hookable(mn, t.Name, true)) { Remember(NameOf, mn.DeclaringType, f); rest.Add(mn); } else skipped++;
+                            if (NativeCode.Hookable(mn, t.Name, true)) { Remember(NameOf, mn.DeclaringType, Names.Game(f)); rest.Add(mn); } else skipped++;
                         }
                 }
                 Plugin.L.LogInfo("Mission object hooks: " + landings.Count + " pod landings and " + rest.Count + " other methods (" + skipped + " left out as code the game may share), found in " + sw.ElapsedMilliseconds + " ms");

@@ -294,7 +294,7 @@ namespace DamageTracker
         public static void LeaveBlock(string prev) => BlockCtx = prev;
 
         // The row a part is shown on. Pods the player calls in (the supply pod, Brood Harvest's exchange pod, any later one)
-        // share the Supply Pod row; the drop pod has its own. Bobby's parts (Bobby, Bobby TNT Zone) are one row.
+        // share the Supply Pod row; the drop pod has its own. B0b-33's parts (B0b-33, B0b-33 TNT Zone) are one row.
         public static string EnvGroup(string part)
         {
             switch (part)
@@ -311,7 +311,7 @@ namespace DamageTracker
                     return "Environment";
             }
             if (part.EndsWith(" Pod")) return "Supply Pod";
-            if (part.StartsWith("Bobby")) return "Bobby";
+            if (part.StartsWith("B0b-33")) return "B0b-33";
             return "Biome Hazards";
         }
 

@@ -1112,6 +1112,7 @@ namespace DamageTracker
                     if (k == 1 && run.StatusGlobal[6] > 0) t.Row(Fmt.Num(run.StatusGlobal[6]), "enemies frozen", Icons.Status(6), Names.StatusColor[6]);
                     if (k == 6 && run.StatusGlobal[1] > 0) t.Row(Fmt.Num(run.StatusGlobal[1]), "hits that applied Slow", Icons.Status(1), Names.StatusColor[1]);
                     if (credited < run.StatusGlobal[k] * 0.98) t.Note = Fmt.Num(run.StatusGlobal[k] - credited) + " of these have no known source.";
+                    if (k == 1) t.Note = (t.Note != null ? t.Note + " " : "") + "Slow counts each hit that applies it, enemies already slowed included.";
                     if (k == 1 || k == 6) t.Note = (t.Note != null ? t.Note + " " : "") + "Slow has a stacking chance to Freeze an enemy, so the two are shown side by side.";
                     ShowTip(t, seg);
                 }

@@ -206,7 +206,7 @@ namespace DamageTracker
                 ColorUtility.TryParseHtmlString(s.GetProperty("c").GetString(), out var col);
                 var rec = new SourceRec
                 {
-                    Name = s.GetProperty("n").GetString(), Kind = (Kind)s.GetProperty("k").GetInt32(), Color = col, Type = Names.TypeFromColor(col),
+                    Name = Names.Game(s.GetProperty("n").GetString()), Kind = (Kind)s.GetProperty("k").GetInt32(), Color = col, Type = Names.TypeFromColor(col),
                     Total = s.GetProperty("t").GetDouble(), Dps = s.GetProperty("d").GetDouble(),
                     Hits = s.GetProperty("h").GetInt64(), Crits = s.GetProperty("cr").GetInt64(), Supers = s.GetProperty("su").GetInt64(),
                     Stacks = s.GetProperty("sk").GetDouble()
@@ -216,7 +216,7 @@ namespace DamageTracker
                 if (s.TryGetProperty("pa", out var pa))
                 {
                     rec.Parts = new Dictionary<string, double>();
-                    foreach (var p in pa.EnumerateObject()) rec.Parts[p.Name] = p.Value.GetDouble();
+                    foreach (var p in pa.EnumerateObject()) rec.Parts[Names.Game(p.Name)] = p.Value.GetDouble();
                 }
                 rec.Frozen = s.TryGetProperty("fz", out var sfz) ? sfz.GetDouble() : rec.Status[6];
                 r.Sources.Add(rec);

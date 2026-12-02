@@ -134,6 +134,16 @@ namespace DamageTracker
             "", "", "", "", "Red Vine", "Toxic Fumes", "Hot Rock", "Mutator", "Falling Icicle", ""
         };
 
+        // Names the mod builds from the game's class names, turned into what the game itself shows where the two differ.
+        // Escort Duty's drilldozer is Bobby in the code and B0b-33 in the game's own text. Run files saved before 0.5.13
+        // go through this too, so old runs show the game's name.
+        public static string Game(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            if (name.StartsWith("Bobby", StringComparison.Ordinal)) return "B0b-33" + name.Substring(5);
+            return name;
+        }
+
         // The game's names for its mission types, from its own text. A type added later shows its code name, split into words.
         public static string Mission(string raw)
         {
