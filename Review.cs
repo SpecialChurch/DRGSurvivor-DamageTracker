@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using UnityEngine;
 using EGameState = GameController.EGameState;
 
@@ -117,9 +116,7 @@ namespace DamageTracker
                 prev = Tracker.State;
                 if (prev == EGameState.ENDSCREEN && Settings.AutoOpenReview.Value) Open();
             }
-            for (int i = 0; i < Pressed.Count; i++) Handle(Pressed[i], menu, "game input");
-            Pressed.Clear();
-            if (e.type == EventType.KeyDown && e.keyCode != KeyCode.None && Handle(e.keyCode, menu, "GUI event")) e.Use();
+            if (e.type == EventType.KeyDown && Keys(e, menu)) e.Use();
             if (open && drawn && e.type == EventType.MouseDown && e.button == 0) { clicked = true; clickPos = e.mousePosition; e.Use(); }
             else if (open && drawn && e.type == EventType.ScrollWheel) { wheel += e.delta.y; e.Use(); }
             if (!menu) open = false;
@@ -212,116 +209,20 @@ namespace DamageTracker
             }
         }
 
-        // ---- keys ---------------------------------------------------------------------------------------------------
-        // Keys arrive two ways: Unity's GUI events (OnGUI KeyDown), and the game's own input, read every frame in
-        // PollKeys. In 0.5.14 testing F8 did nothing in the main menu while the GUI events were the only way, so the review
-        // now reads the keyboard itself too. A key that comes both ways within 0.15 s is handled once. The debug log says
-        // which way the first presses of each key came.
-        private static readonly KeyCode[] Watched =
-        {
-            KeyCode.Escape, KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.Tab,
-            KeyCode.Alpha1, KeyCode.Alpha2, KeyCode.Alpha3, KeyCode.Home, KeyCode.P
-        };
-        private static readonly List<KeyCode> Pressed = new();
-        private static readonly Dictionary<KeyCode, float> LastKeyAt = new();
-        private static readonly HashSet<string> KeyLogged = new();
-        private static int keyPath = -1;   // -1 not found yet, 1 Input System, 2 legacy Input
-        private static bool inputSystemBroken, legacyBroken;
-
-        // From Update. Queues the review's keys pressed this frame; OnGUI handles them. The Input System's keyboard can
-        // take a moment to show up after launch, so it is asked again each frame until it does.
-        public static void PollKeys()
+        private static bool Keys(Event e, bool menu)
         {
             if (keyName != Settings.ReviewKey.Value)
             {
                 keyName = Settings.ReviewKey.Value;
                 if (!Enum.TryParse(keyName, out key)) key = KeyCode.F8;
             }
-            if (!inputSystemBroken)
-            {
-                try { if (PollInputSystem()) return; }
-                catch (Exception e) { inputSystemBroken = true; Plugin.L.LogInfo("Run Review keys cannot come from the Input System: " + e.GetType().Name + ": " + e.Message); }
-            }
-            if (keyPath == 1 || legacyBroken) return;
-            try { PollLegacy(); }
-            catch (Exception e) { legacyBroken = true; if (Settings.DebugLog.Value) Plugin.L.LogInfo("Run Review keys cannot come from the legacy Input: " + e.GetType().Name); }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool PollInputSystem()
-        {
-            var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb == null) return false;
-            if (keyPath != 1) { keyPath = 1; Tracker.LogOnce("keys-is", "Run Review keys read from the Input System"); }
-            Down(kb, key);
-            if (open) foreach (var k in Watched) Down(kb, k);
-            return true;
-        }
-
-        private static void Down(UnityEngine.InputSystem.Keyboard kb, KeyCode k)
-        {
-            var ik = ToInputKey(k);
-            if (ik != UnityEngine.InputSystem.Key.None && kb[ik].wasPressedThisFrame) Pressed.Add(k);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void PollLegacy()
-        {
-            if (keyPath != 2) { keyPath = 2; Tracker.LogOnce("keys-legacy", "Run Review keys read from the legacy Input"); }
-            if (Input.GetKeyDown(key)) Pressed.Add(key);
-            if (open) foreach (var k in Watched) if (Input.GetKeyDown(k)) Pressed.Add(k);
-        }
-
-        private static UnityEngine.InputSystem.Key ToInputKey(KeyCode k)
-        {
-            switch (k)
-            {
-                case KeyCode.F6: return UnityEngine.InputSystem.Key.F6;
-                case KeyCode.F7: return UnityEngine.InputSystem.Key.F7;
-                case KeyCode.F8: return UnityEngine.InputSystem.Key.F8;
-                case KeyCode.F9: return UnityEngine.InputSystem.Key.F9;
-                case KeyCode.F10: return UnityEngine.InputSystem.Key.F10;
-                case KeyCode.F11: return UnityEngine.InputSystem.Key.F11;
-                case KeyCode.F12: return UnityEngine.InputSystem.Key.F12;
-                case KeyCode.Home: return UnityEngine.InputSystem.Key.Home;
-                case KeyCode.End: return UnityEngine.InputSystem.Key.End;
-                case KeyCode.Insert: return UnityEngine.InputSystem.Key.Insert;
-                case KeyCode.Delete: return UnityEngine.InputSystem.Key.Delete;
-                case KeyCode.Escape: return UnityEngine.InputSystem.Key.Escape;
-                case KeyCode.LeftArrow: return UnityEngine.InputSystem.Key.LeftArrow;
-                case KeyCode.RightArrow: return UnityEngine.InputSystem.Key.RightArrow;
-                case KeyCode.UpArrow: return UnityEngine.InputSystem.Key.UpArrow;
-                case KeyCode.DownArrow: return UnityEngine.InputSystem.Key.DownArrow;
-                case KeyCode.Tab: return UnityEngine.InputSystem.Key.Tab;
-                case KeyCode.Alpha1: return UnityEngine.InputSystem.Key.Digit1;
-                case KeyCode.Alpha2: return UnityEngine.InputSystem.Key.Digit2;
-                case KeyCode.Alpha3: return UnityEngine.InputSystem.Key.Digit3;
-                case KeyCode.P: return UnityEngine.InputSystem.Key.P;
-                default: return UnityEngine.InputSystem.Key.None;
-            }
-        }
-
-        // One key press from either way in. True when the review used it.
-        private static bool Handle(KeyCode k, bool menu, string how)
-        {
-            if (k != key && !open) return false;
-            float now = Time.unscaledTime;
-            if (LastKeyAt.TryGetValue(k, out var at) && now - at < 0.15f) return true;
-            LastKeyAt[k] = now;
-            if (Settings.DebugLog.Value && KeyLogged.Count < 40 && KeyLogged.Add(k + how))
-                Plugin.L.LogInfo("Run Review key " + k + " from the " + how + " in " + Tracker.State + (open ? ", review open" : ""));
-            return Keys(k, menu);
-        }
-
-        private static bool Keys(KeyCode code, bool menu)
-        {
-            if (code == key && menu)
+            if (e.keyCode == key && menu)
             {
                 if (open) open = false; else Open();
                 return true;
             }
             if (!open) return false;
-            switch (code)
+            switch (e.keyCode)
             {
                 case KeyCode.Escape: open = false; return true;
                 case KeyCode.LeftArrow: idx = Newer(idx); shown = null; return true;

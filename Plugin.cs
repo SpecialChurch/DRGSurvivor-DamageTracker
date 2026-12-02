@@ -51,7 +51,6 @@ namespace DamageTracker
             Perf.Frame(Time.unscaledDeltaTime);
             long t = Perf.T();
             Tracker.PollState();
-            Review.PollKeys();
             Tracker.Tick(Time.deltaTime);
             Perf.Add(Sec.Tick, t);
             Icons.Pump();
